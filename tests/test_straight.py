@@ -1,4 +1,4 @@
-"""M4: straight sweeps. Tests T-A1 to T-A7 of the plan, and the cases that broke on the way there."""
+"""Straight sweeps: T-A1 to T-A7, and the cases that broke on the way there."""
 
 import math
 
@@ -16,6 +16,7 @@ from solidsweep.geom.measure import volume
 from solidsweep.geom.prepare import prepare
 from solidsweep.geom.topo import unique
 from solidsweep.oracle import SweptOracle, boundary_check, mc_compare
+from solidsweep.oracle.montecarlo import surface_points
 
 TOLERANCE = 1e-4
 
@@ -126,6 +127,7 @@ def tapered_and_filleted():
         pytest.param(fx.filleted_box, (1, 2, -5), id="prisms OCCT builds inside out"),
         pytest.param(fx.torus, (10, 0, 0), id="torus: silhouettes that cross"),
         pytest.param(fx.cavity_box, (3, 2, 1), id="cavity survives"),
+        pytest.param(fx.circle_to_square, (10, 10, 0), id="flat walls OCCT builds the wrong way round"),
     ],
 )
 def test_difficult(make, vector):
@@ -135,9 +137,35 @@ def test_difficult(make, vector):
     compare(body, vector, result.solid)
 
 
-@pytest.mark.xfail(raises=SweepError, strict=True, reason="M6: the walls fold where the silhouette runs along the move. Needs fallback D")
-def test_torus_skew():
-    swept_volume(fx.torus(), LinearMotion((7, 5, 3)))
+@pytest.mark.parametrize("vector", [(-2.091, -7.424, -0.56), (1.545, 2.871, -0.792), (0.087, -10.059, -1.219), (3, 4, 0.01), (0, 5, 1e-3)])
+def test_sphere_with_a_silhouette_close_to_its_pole(vector):
+    """There the silhouette's angle u turns by 180 degrees within a fraction of a millimetre."""
+    solid = swept_volume(fx.sphere(), LinearMotion(vector)).solid
+    length = np.linalg.norm(vector)
+    assert volume(solid.wrapped) == pytest.approx(4 / 3 * math.pi * 125 + math.pi * 25 * length, rel=1e-6)
+    points = surface_points(solid, 2000)
+    along = np.clip(points @ vector / length**2, 0, 1)
+    assert abs(np.linalg.norm(points - along[:, None] * vector, axis=1) - 5).max() < 1e-6
+
+
+@pytest.mark.parametrize("name, tiny", [*((n, t) for n in ("sphere", "cylinder") for t in (1e-1, 1e-3, 1e-5, 1e-12)), ("filleted_box", 1e-3), ("filleted_box", 1e-12)])
+def test_almost_along_an_axis(name, tiny):
+    """Rounding makes (0, 5, 1e-12) of (0, 5, 0). Silhouettes then run almost along edges and through poles."""
+    body, motion = fx.BODIES[name](), LinearMotion((tiny, 5, -0.3 * tiny))
+    solid = fx.assert_valid_solid(swept_volume(body, motion).solid)
+    exact = volume(swept_volume(body, LinearMotion((0, 5, 0))).solid.wrapped)
+    assert volume(solid.wrapped) == pytest.approx(exact, abs=200 * tiny + 0.01)
+    assert boundary_check(solid, motion, body, 1000).max() < TOLERANCE
+
+
+@pytest.mark.xfail(raises=SweepError, strict=True, reason="two silhouettes almost cross right on an edge")
+def test_ring_moved_almost_in_its_plane():
+    swept_volume(fx.torus(), LinearMotion((0.001, 5, -0.0003)))
+
+
+def test_test_points_on_the_boundary_do_not_count():
+    """0.001 mm beside one face can be exactly on the next one: neither inside nor outside."""
+    swept_volume(fx.circle_to_square(), LinearMotion((0, 7.416, 0)), method="fuse")
 
 
 def test_cavity_survives():
@@ -230,8 +258,8 @@ def test_clear_errors(call, error, message):
         call()
 
 
-# --- T-F10 and T-F11: the envelope folds. Clear error in M5, correct result in M6
-@pytest.mark.xfail(raises=NotImplementedError, strict=True, reason="M5: detect the fold and say so")
+# --- T-F10 and T-F11, for later: on curved paths the envelope can fold. At first that should give a clear error
+@pytest.mark.xfail(raises=NotImplementedError, strict=True, reason="curved paths aren't there yet")
 @pytest.mark.parametrize(
     "make, path",
     [

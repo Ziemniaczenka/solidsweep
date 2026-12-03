@@ -1,6 +1,7 @@
 """Faces -> one checked solid: cancel shared walls, build shells, unify, validate."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
+from typing import Protocol
 
 import numpy as np
 from build123d import Solid
@@ -8,13 +9,12 @@ from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Check
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCP.BRepCheck import BRepCheck_Analyzer
-from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-from OCP.gp import gp_Pnt
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_SHELL, TopAbs_SOLID
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
-from ..geom.measure import volume
+from ..geom.measure import area, volume
+from ..geom.repair import largest_gap, repair_curves
 from ..geom.sampling import FaceGeometry, interior_points
 from ..geom.topo import ShapeMap, explore, shell, unique
 from ..oracle.field import BodyField
@@ -77,22 +77,34 @@ def connected(faces: list[TopoDS_Face]) -> list[list[TopoDS_Face]]:
 
 
 def unify(shape: TopoDS_Shape, keep: Iterable[TopoDS_Shape] = ()) -> TopoDS_Shape:
-    """Join faces and edges that lie on the same surface or curve. Faces aren't joined across the edges in `keep`."""
+    """Join faces and edges that lie on the same surface or curve. Faces aren't joined across the edges in `keep`.
+
+    Returns the shape itself if joining makes it less accurate. OCCT fits new curves on the surface to joined edges, and
+    on spheres they can be 0.02 mm off. Most of them can be repaired.
+    """
     copy = BRepBuilderAPI_Copy(shape, True, False)  # it changes its input, even when it fails
     operation = ShapeUpgrade_UnifySameDomain(copy.Shape(), True, True, False)
     for edge in keep:
         operation.KeepShape(copy.ModifiedShape(edge))
     operation.Build()
-    return operation.Shape()
+    joined = operation.Shape()
+    repair_curves(joined)
+    good = BRepCheck_Analyzer(joined).IsValid() and largest_gap(joined) <= max(1e-6, 2 * largest_gap(shape))
+    return joined if good else shape
 
 
-Covered = Callable[[np.ndarray], np.ndarray]  # points (N, 3) -> True where the motion covers them
+class Covered(Protocol):
+    """The point test: which points does the motion cover?"""
+
+    def __call__(self, points: np.ndarray) -> np.ndarray: ...  # fast, but a few points in 10,000 can be wrong
+    def surely(self, points: np.ndarray) -> np.ndarray: ...  # slow, by other means
 
 
-def problem_with(shape: TopoDS_Shape, covered: Covered, margin: float) -> str | None:
+def problem_with(shape: TopoDS_Shape, covered: Covered, margin: float, candidates: Iterable[TopoDS_Face] = ()) -> str | None:
     """None if the shape is one valid solid, doesn't cross itself and covers the right points. Else what's wrong.
 
     margin: how far from its surface the shape is tested (mm).
+    candidates: faces that the true boundary is a part of. They show what is missing in the shape
     """
     solids = list(explore(shape, TopAbs_SOLID))
     if len(solids) != 1:
@@ -107,7 +119,7 @@ def problem_with(shape: TopoDS_Shape, covered: Covered, margin: float) -> str | 
     crossing = self_intersections(solid)
     if crossing:
         return f"BRepAlgoAPI_Check: {crossing}"
-    return _wrong_points(solid, covered, margin)
+    return _wrong_points(solid, covered, margin, candidates)
 
 
 def self_intersections(shape: TopoDS_Shape) -> str | None:
@@ -119,31 +131,45 @@ def self_intersections(shape: TopoDS_Shape) -> str | None:
     return ", ".join(f"{kinds.count(k)} x {k}" for k in dict.fromkeys(kinds)) or "not valid"
 
 
-def _wrong_points(solid: TopoDS_Solid, covered: Covered, margin: float, seed: int = 1) -> str | None:
-    """Compare with the definition of the swept volume: at random points, and close to every face on both sides."""
-    near, bounds = [], []
-    for face in unique(solid, TopAbs_FACE):
-        geometry = FaceGeometry(face)
-        uv = interior_points(geometry, 3)
-        if not len(uv):
-            continue
-        uv = uv[np.random.default_rng(seed).permutation(len(uv))[:4]]
-        points, normals = geometry.evaluate(uv)
-        near += [points + margin * normals, points - margin * normals]
-        bounds.append(points)
-    if not near:
-        return "no face to test"
-    low, high = np.vstack(bounds).min(axis=0), np.vstack(bounds).max(axis=0)
-    points = np.vstack([*near, np.random.default_rng(seed).uniform(low, high, (200, 3))])
-    classifier, inside = BRepClass3d_SolidClassifier(solid), np.empty(len(points), bool)
-    for i, p in enumerate(points):
-        classifier.Perform(gp_Pnt(*map(float, p)), 1e-7)
-        inside[i] = classifier.State() == TopAbs_IN
-    want = covered(points)
-    different = np.flatnonzero(want != inside)
-    if len(different):  # OCCT's classifier is wrong now and then. The closest point of the surface knows its side
-        inside[different] = BodyField(Solid(solid)).exact(points[different]) < 0
+def _wrong_points(solid: TopoDS_Solid, covered: Covered, margin: float, candidates: Iterable[TopoDS_Face]) -> str | None:
+    """Compare with the definition of the swept volume, close to faces on both sides and at random points.
+
+    The solid's own faces show parts of its surface that shouldn't be there. The candidates show the opposite: wherever
+    the true boundary runs, one side of them is covered and the other isn't.
+    """
+    rng = np.random.default_rng(1)
+    try:
+        field = BodyField(Solid(solid), rough=True)
+    except ValueError as problem:
+        return str(problem)
+    low, high = field.vertices.min(axis=0), field.vertices.max(axis=0)
+    spacing = np.linalg.norm(high - low) / 60
+    points = [rng.uniform(low, high, (200, 3))]
+    for face in (*unique(solid, TopAbs_FACE), *candidates):
+        on_face, normals = _spread(face, spacing, rng)
+        points += [on_face + margin * normals, on_face - margin * normals]
+    points = np.vstack(points)
+    want, inside = covered(points), field.inside(points)
+    disputed = np.flatnonzero(want != inside)
+    # a point beside one face can lie exactly on the next one: there the question has no answer
+    on_surface = disputed[abs(field.exact(points[disputed])) < margin / 20]
+    want[on_surface] = inside[on_surface]
+    disputed = np.flatnonzero(want != inside)
+    if len(disputed) <= 20:  # if there are more, the solid is wrong anyway
+        want[disputed] = covered.surely(points[disputed])
     missed, extra = int((want & ~inside).sum()), int((~want & inside).sum())
     return f"{missed} of {len(points)} test points are missing and {extra} are too much" if missed or extra else None
 
 
+def _spread(face: TopoDS_Face, spacing: float, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """Random points on a face and their normals: about one per spacing * spacing, but 4 to 250."""
+    geometry = FaceGeometry(face)
+    want, found = int(np.clip(area(face) / spacing**2, 4, 250)), np.empty((0, 2))
+    for _ in range(6):
+        uv = geometry.to_uv(rng.uniform(0, 1, (4 * want, 2)))
+        found = np.vstack([found, uv[geometry.inside(uv)]])
+        if len(found) >= want:
+            break
+    if len(found) < 4:  # fills very little of its (u, v) box
+        found = np.vstack([found, interior_points(geometry, 3)])
+    return geometry.evaluate(found[:want])

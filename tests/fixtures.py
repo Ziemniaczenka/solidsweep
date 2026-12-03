@@ -86,6 +86,11 @@ def nurbs_blob():
     return loft([section(0, 6, 4, 0.08, 0), section(7, 8, 6, 0.12, 0.3), section(14, 5, 5, 0.05, 0.6)]).solid()
 
 
+def circle_to_square():
+    """Loft from a circle to a rounded rectangle: ruled freeform faces, some of them saddle-shaped."""
+    return loft([Circle(4), Pos(0, 0, 7) * RectangleRounded(6, 5, 1)]).solid()
+
+
 @lru_cache
 def _step_round_trip():
     with tempfile.TemporaryDirectory() as folder:
@@ -114,7 +119,7 @@ def crowned_block():
 
 BODIES = {
     f.__name__: f
-    for f in (box, cylinder, sphere, cone, torus, filleted_box, l_shape, tombstone, plate_with_holes, cavity_box, nurbs_blob, step_round_trip, crowned_block)
+    for f in (box, cylinder, sphere, cone, torus, filleted_box, l_shape, tombstone, plate_with_holes, cavity_box, nurbs_blob, circle_to_square, step_round_trip, crowned_block)
 }
 
 

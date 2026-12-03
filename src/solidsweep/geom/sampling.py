@@ -26,10 +26,7 @@ class FaceGeometry:
         self.low, self.size = np.array([u0, v0]), np.array([u1 - u0, v1 - v0])
         self._trim = IntTools_FClass2d(face, 1e-9)
         self._analytic = self._elementary()
-
-    @property
-    def is_plane(self) -> bool:
-        return self.type == GeomAbs_Plane
+        self.is_plane = self.type == GeomAbs_Plane
 
     def grid_size(self) -> tuple[int, int]:
         """Cells per direction that show every wave of the surface."""
@@ -59,6 +56,10 @@ class FaceGeometry:
             return None
         axes = shape.Position()
         return np.array([_xyz(axes.Location()), _xyz(axes.XDirection()), _xyz(axes.YDirection()), _xyz(axes.Direction())]), radii
+
+    def axes(self) -> np.ndarray:
+        """X, Y and Z axis of a plane, cylinder, cone, sphere or torus as rows. Nothing for other surfaces."""
+        return self._analytic[0][1:] if self._analytic else np.empty((0, 3))
 
     def _evaluate_elementary(self, u: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         (origin, x, y, z), radii = self._analytic

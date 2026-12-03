@@ -21,9 +21,9 @@ The result has real faces (planes, cylinders, splines...), not a stack of copies
 | Rotation on the way: following the path, twist, free rotation | planned |
 | Adding the result to a `BuildPart` by itself | planned: use `add()` for now |
 
-- **Every result is checked:** valid, closed, doesn't cross itself, and right at 250 or more test points. If nothing passes you get a `SweepError` instead of a doubtful solid. No wrong result is known so far.
-- **How often it works:** 196 of 200 random moves of 25 test bodies gave a result. The others raised a `SweepError`: a torus at an angle, and single directions of two lofts. Changing the direction a little can help.
-- **How long it takes:** under 1 s for simple bodies, 5 to 20 s for a part with 79 faces. Most of that is the checking.
+- **Every result is checked:** valid, closed, doesn't cross itself, and right at 1,000 to 20,000 test points. If nothing passes you get a `SweepError` instead of a doubtful solid.
+- **How often it works:** 237 of 240 random moves of 15 test bodies gave a result. Compared with the definition of the swept volume, none of them was more than 0.0001 mm off. The 3 others, with two lofts and a complete ring, raised a `SweepError`. Changing the direction a little can help.
+- **How long it takes:** 1 to 4 s for simple bodies, 10 to 30 s for a part with 79 faces, up to a few minutes for difficult moves. Most of that is the checking.
 
 The version is 0.x: names and arguments can still change.
 
@@ -44,7 +44,7 @@ The same line without the quotes works in a `requirements.txt`.
 - `body`: a solid or a part. Several solids are swept one by one and joined.
 - `path`: a vector, or a straight `Edge` or `Wire`. Only its direction and length count. The body starts where it is.
 
-[examples/straight.py](examples/straight.py) shows a gallery and a real part. It needs the OCP CAD Viewer: `pip install -e ".[examples]"`.
+[examples/straight.py](examples/straight.py) shows a gallery, some difficult moves and a real part. It needs the OCP CAD Viewer: `pip install -e ".[examples]"`.
 
 To see how a result is made, save the intermediate shapes and open them with `import_brep()`:
 
@@ -62,14 +62,14 @@ git clone https://github.com/Ziemniaczenka/solidsweep
 cd solidsweep
 python -m venv .venv
 .venv\Scripts\activate            (Linux, macOS: source .venv/bin/activate)
-pip install -e ".[test]"
-pytest                            about 15 minutes
+pip install -e ".[test,examples]"
+pytest                            about 30 minutes
 pytest -m slow                    200,000 random points per body, about 5 minutes
 ```
 
 The tests compare each result with the definition of the swept volume. That code (`solidsweep/oracle`) doesn't use the engine that builds the solids. They only share the motion and the evaluation of points and normals on faces.
 
-[PLAN.md](PLAN.md) is the implementation plan: the method, the math and the milestones. Milestones M0 to M4 are done. [PLAN_CHANGES.md](PLAN_CHANGES.md) lists where the code differs from it, and what comes next.
+[How it works](docs/how_it_works.md) explains the method and the math, the code, what comes next, and how to contribute.
 
 ## License
 

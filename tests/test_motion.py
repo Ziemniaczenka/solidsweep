@@ -1,4 +1,4 @@
-"""M1: motions, checked against the path and against finite differences of their own poses."""
+"""Motions, checked against the path and against finite differences of their own poses."""
 
 import math
 

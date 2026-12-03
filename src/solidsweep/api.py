@@ -1,4 +1,4 @@
-"""solid_sweep(): the function to use in parts. Straight moves only for now, the full version comes with M9."""
+"""solid_sweep(): the function to use in parts. Straight moves only for now."""
 
 from build123d import Edge, Part, Solid, VectorLike, Wire
 from OCP.BRepCheck import BRepCheck_Analyzer

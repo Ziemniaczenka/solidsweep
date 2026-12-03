@@ -1,4 +1,4 @@
-"""Which points does a moving body cover? (T2 in the plan)
+"""Which points does a moving body cover?
 
 A point y is covered if its inverse trajectory q(t) = g(t)^-1 y enters the resting body at some t. The signed
 distance to the swept volume is the smallest signed distance of q(t) to the body: exact outside and on the
@@ -10,12 +10,9 @@ speed * half width. Intervals that can't matter are dropped, the others are halv
 
 import numpy as np
 from build123d import Solid
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
-from OCP.BRepExtrema import BRepExtrema_DistShapeShape
-from OCP.gp import gp_Pnt
 
 from ..motion import Motion, MotionKind
-from .field import BodyField
+from .field import BodyField, minimum
 
 
 class SweptOracle:
@@ -110,13 +107,8 @@ class SweptOracle:
         # a dip can be narrower than the steps so far: a point that passes an edge while it runs close to a face
         straight = self.motion.kind == MotionKind.STRAIGHT
         for i in np.flatnonzero((best > (1e-6 if straight else 1e-4)) & (best < 4 * resolution)) if closer else ():
-            best[i] = min(best[i], self._segment_distance(y[i])) if straight else self._look_closer(y[i], best[i], speed[i])
+            best[i] = min(best[i], self.field.line_distance(*self.trajectory(y[[i, i]], np.array([0.0, 1.0])))) if straight else self._look_closer(y[i], best[i], speed[i])
         return best
-
-    def _segment_distance(self, y: np.ndarray) -> float:
-        """Distance between the body and the whole inverse trajectory of a straight move, in one go."""
-        a, b = (gp_Pnt(*p) for p in self.trajectory(np.stack([y, y]), np.array([0.0, 1.0])).tolist())
-        return BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeEdge(a, b).Edge(), self.field.shape).Value()
 
     def _look_closer(self, y: np.ndarray, best: float, speed: float) -> float:
         """Search one point again, with steps that are short compared to the distance found so far."""
@@ -135,7 +127,7 @@ class SweptOracle:
         exact = distance(None, middle)
         lowest = middle[np.argsort(exact)[:6]]
         a, b = np.clip(lowest - 2 * half, 0, 1), np.clip(lowest + 2 * half, 0, 1)
-        return min(best, exact.min(), _minimum(distance, a, b, np.full(len(a), 2e-6 / speed)).min())
+        return min(best, exact.min(), minimum(distance, a, b, np.full(len(a), 2e-6 / speed)).min())
 
     def _minimise(self, y: np.ndarray, point: np.ndarray, t: np.ndarray, value: np.ndarray, half: float) -> np.ndarray:
         """Exact minimum per point over the time intervals that are left (middles t, all equally wide, sorted).
@@ -157,7 +149,7 @@ class SweptOracle:
             f = lambda i, x: self.field.exact(self.trajectory(y[who[i]], x))
             a, b = np.clip(t[samples] - 2 * half, 0, 1), np.clip(t[samples] + 2 * half, 0, 1)
             everyone = np.arange(len(samples))
-            for found in (f(everyone, a), f(everyone, b), _minimum(f, a, b, 2e-5 / speed[who])):
+            for found in (f(everyone, a), f(everyone, b), minimum(f, a, b, 2e-5 / speed[who])):
                 np.minimum.at(best, who, found)
 
         rank = _rank(point[dips], value[dips])
@@ -169,7 +161,7 @@ class SweptOracle:
             inside = peaks[depth < -1e-6]
             if len(inside):
                 search(inside)
-        for first, last in ((2, 6), (6, 24)) if self.motion.kind != MotionKind.STRAIGHT else ():  # else: _segment_distance()
+        for first, last in ((2, 6), (6, 24)) if self.motion.kind != MotionKind.STRAIGHT else ():  # else: line_distance()
             chosen = dips[(rank >= first) & (rank < last)]
             chosen = chosen[best[point[chosen]] > 1e-5]  # on the boundary or inside already: no need to look on
             if len(chosen):
@@ -195,40 +187,3 @@ def _rank(group: np.ndarray, value: np.ndarray) -> np.ndarray:
     rank = np.empty(len(group), int)
     rank[order] = np.arange(len(group)) - np.searchsorted(group[order], group[order])
     return rank
-
-
-def _minimum(f, a: np.ndarray, b: np.ndarray, tolerance: np.ndarray, rounds: int = 40) -> np.ndarray:
-    """Brent's bounded minimisation for many functions at once. f(i, x): values of the functions number i at x."""
-    golden = (3 - np.sqrt(5)) / 2
-    everyone = np.arange(len(a))
-    x = a + golden * (b - a)
-    w, v = x.copy(), x.copy()
-    fx = f(everyone, x)
-    fw, fv = fx.copy(), fx.copy()
-    d, e = np.zeros_like(a), np.zeros_like(a)
-    for _ in range(rounds):
-        middle = (a + b) / 2
-        i = np.flatnonzero(abs(x - middle) > 2 * tolerance - (b - a) / 2)
-        if not len(i):
-            break
-        r, q = (x - w)[i] * (fx - fv)[i], (x - v)[i] * (fx - fw)[i]
-        p = (x - v)[i] * q - (x - w)[i] * r
-        q = 2 * (q - r)
-        p = np.where(q > 0, -p, p)
-        q = abs(q)
-        parabola = (abs(p) < abs(q * e[i] / 2)) & (p > q * (a - x)[i]) & (p < q * (b - x)[i])
-        rest = np.where(x[i] >= middle[i], (a - x)[i], (b - x)[i])
-        e[i] = np.where(parabola, d[i], rest)
-        d[i] = np.where(parabola, p / np.where(q > 0, q, 1), golden * rest)
-        u = x[i] + np.where(abs(d[i]) >= tolerance[i], d[i], np.where(d[i] >= 0, tolerance[i], -tolerance[i]))
-        u = np.clip(u, a[i], b[i])
-        fu = f(i, u)
-        better = fu <= fx[i]
-        a[i] = np.where(better, np.where(u >= x[i], x[i], a[i]), np.where(u < x[i], u, a[i]))
-        b[i] = np.where(better, np.where(u >= x[i], b[i], x[i]), np.where(u < x[i], b[i], u))
-        second = ~better & ((fu <= fw[i]) | (w[i] == x[i]))
-        third = ~better & ~second & ((fu <= fv[i]) | (v[i] == x[i]) | (v[i] == w[i]))
-        v[i], fv[i] = np.where(better | second, w[i], np.where(third, u, v[i])), np.where(better | second, fw[i], np.where(third, fu, fv[i]))
-        w[i], fw[i] = np.where(better, x[i], np.where(second, u, w[i])), np.where(better, fx[i], np.where(second, fu, fw[i]))
-        x[i], fx[i] = np.where(better, u, x[i]), np.where(better, fu, fx[i])
-    return fx

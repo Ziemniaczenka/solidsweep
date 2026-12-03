@@ -19,3 +19,7 @@ debug/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Internal planning documents
+PLAN.md
+PLAN_CHANGES.md

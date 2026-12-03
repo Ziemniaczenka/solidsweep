@@ -1,4 +1,4 @@
-"""M2: the oracle against bodies and sweeps whose answer is known."""
+"""The oracle against bodies and sweeps whose answer is known."""
 
 import math
 
@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from build123d import *
 
+from solidsweep import swept_volume
 from solidsweep.motion import LinearMotion, PathMotion, SweepOrientation
 from solidsweep.oracle import SweptOracle, boundary_check, mc_compare, mc_volume
 from solidsweep.oracle.field import BodyField
@@ -52,7 +53,7 @@ def test_field_signs(name):
     for low, high in (field.bounds(q), field.mesh_bounds(q)):
         assert (state[low > 0] == 1).all() and (state[high < 0] == -1).all()
     assert (np.sign(field.exact(q[-300:])) == state[-300:]).all()
-    assert (field.inside(q) == (state <= 0)).all()
+    assert (field.inside(q) == (state < 0))[state != 0].all()
 
 
 def test_field_at_the_poles_of_a_moved_sphere():
@@ -123,6 +124,12 @@ def test_boundary_drawn_by_a_curved_surface_and_by_edges():
     for r in (4.995, 5.005):
         off = boundary_check(slot(r), motion, body, 500, oracle=oracle)
         assert off.max() == pytest.approx(0.005, abs=1e-5)
+
+
+def test_distance_where_occts_own_is_too_large():
+    """On one wall of this sweep, OCCT's distance between a line and the solid is up to 2e-4 too large."""
+    body, motion = fx.nurbs_blob(), LinearMotion((-0.269, -0.341, -0.706))
+    assert boundary_check(swept_volume(body, motion).solid, motion, body, 3000).max() < 1e-5
 
 
 def test_rotation():

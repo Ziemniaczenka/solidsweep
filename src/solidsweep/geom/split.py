@@ -45,10 +45,13 @@ class SplitBody:
         return [f for pieces in self.pieces for f in pieces]
 
 
-def split_body(shape: TopoDS_Shape, function: Field, tolerance: float = 1e-7) -> SplitBody:
-    """Cut every face of `shape` where function(points, normals) = 0."""
+def split_body(shape: TopoDS_Shape, function: Field, tolerance: float = 1e-7, negligible: float = 0.0) -> SplitBody:
+    """Cut every face of `shape` where function(points, normals) = 0.
+
+    negligible: leave out curves that only cut off a sliver, when that matters less than this (mm). See trace()
+    """
     faces = unique(shape, TopAbs_FACE)
-    return split_faces(faces, [trace(FaceGeometry(f), function, tolerance) for f in faces])
+    return split_faces(faces, [trace(FaceGeometry(f), function, tolerance, negligible) for f in faces])
 
 
 def split_faces(faces: list[TopoDS_Face], curves: list[list[TracedCurve]]) -> SplitBody:

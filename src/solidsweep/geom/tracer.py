@@ -10,25 +10,26 @@ Works in the unit square of normalised parameters (a, b). Steps:
 
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from OCP.BRepAdaptor import BRepAdaptor_Curve2d
-from OCP.Geom import Geom_Circle, Geom_Curve, Geom_Line
-from OCP.Geom2d import Geom2d_Curve, Geom2d_Line
-from OCP.gp import gp_Ax2, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_Vec2d
+from OCP.Geom import Geom_BSplineCurve, Geom_Circle, Geom_Curve, Geom_Line
+from OCP.Geom2d import Geom2d_BSplineCurve, Geom2d_Curve, Geom2d_Line
+from OCP.gp import gp_Ax2, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_Vec, gp_Vec2d
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_REVERSED, TopAbs_WIRE
 from OCP.TopoDS import TopoDS, TopoDS_Edge
 from OCP.BRepTools import BRepTools_WireExplorer
 
 from .fit import interpolate, to_curve
-from .sampling import FaceGeometry
+from .sampling import FaceGeometry, interior_points
 from .topo import explore
 
 Field = Callable[[np.ndarray, np.ndarray], np.ndarray]  # f(points, normals) -> (N,)
 
-INSET = 1e-5  # "a hair inside", as a fraction of the face's size in u and v
+INSET = 1e-6  # "a hair inside", as a fraction of the face's size in u and v
 ZERO = 1e-9  # |f| below this counts as 0 (f is about 1 at most)
+_PLACES = np.array([0.2, 0.5, 0.8])
 
 
 class TraceError(RuntimeError):
@@ -64,14 +65,82 @@ class TracedCurve:
         return self.start is None
 
 
-def trace(geometry: FaceGeometry, field: Field, tolerance: float = 1e-7) -> list[TracedCurve]:
-    """All curves with field = 0 on a face. Borders of the face on which the field is 0 don't count."""
-    return _Tracer(geometry, field, tolerance).run()
+def trace(geometry: FaceGeometry, field: Field, tolerance: float = 1e-7, negligible: float = 0.0) -> list[TracedCurve]:
+    """All curves with field = 0 on a face. Borders of the face on which the field is 0 don't count.
+
+    negligible: leave out curves that run beside the border all the way, if the strip between them hardly matters. For a
+    silhouette, taking the strip for a part of the other side moves the swept boundary by the distance between the strip
+    and the wall that the silhouette draws. Such strips make edges and faces too small for OCCT, and the
+    curves can be next to impossible to fit.
+    """
+    return _Tracer(geometry, field, tolerance, negligible).run()
+
+
+def cut_at_folds(geometry: FaceGeometry, curves: list[TracedCurve], direction: np.ndarray) -> list[TracedCurve]:
+    """Cut silhouette curves where they run along the move.
+
+    The wall that such a curve sweeps folds back on itself there. One face with a fold in it is something OCCT can't
+    intersect. Two faces that meet at the fold are better.
+
+    Each piece gets curves of its own that end at the fold. The wall's surface is made from them. If it went on past the
+    fold, points near it would have two places on the surface.
+    """
+    result = []
+    for curve in curves:
+        t = np.linspace(curve.first, curve.last, 401)
+        side = _side_of_move(geometry, curve, direction, t)
+        change = np.flatnonzero((side[:-1] > 0) != (side[1:] > 0))
+        lo, hi = t[change], t[change + 1]
+        for _ in range(50 if len(change) else 0):
+            middle = (lo + hi) / 2
+            same = (_side_of_move(geometry, curve, direction, middle) > 0) == (side[change] > 0)
+            lo, hi = np.where(same, middle, lo), np.where(same, hi, middle)
+        folds = [f for f in (lo + hi) / 2 if min(_chord(curve, curve.first, f), _chord(curve, f, curve.last)) > 1e-4]
+        result += _cut_curve(curve, folds) if folds else [curve]
+    return result
+
+
+def _side_of_move(geometry: FaceGeometry, curve: TracedCurve, direction: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """Sine of the angle from the curve to the move. Both lie in the surface, so it has a sign."""
+    tangents, uv = np.empty((len(t), 3)), np.empty((len(t), 2))
+    p, d = gp_Pnt(), gp_Vec()
+    for i, x in enumerate(t.tolist()):
+        curve.curve.D1(x, p, d)
+        tangents[i] = d.X(), d.Y(), d.Z()
+        at = curve.pcurve.Value(x)
+        uv[i] = at.X(), at.Y()
+    normals = geometry.evaluate(uv)[1]
+    return (np.cross(tangents, direction) * normals).sum(axis=1) / np.maximum(np.linalg.norm(tangents, axis=1), 1e-300)
+
+
+def _chord(curve: TracedCurve, a: float, b: float) -> float:
+    return curve.curve.Value(float(a)).Distance(curve.curve.Value(float(b)))
+
+
+def _cut_curve(curve: TracedCurve, at: list[float]) -> list[TracedCurve]:
+    ends = []
+    for t in at:
+        p, q = curve.curve.Value(float(t)), curve.pcurve.Value(float(t))
+        ends.append(CurveEnd(np.array([p.X(), p.Y(), p.Z()]), np.array([q.X(), q.Y()])))
+    marks = [(curve.first, curve.start), *zip(at, ends), (curve.last, curve.end)]
+    if curve.closed:  # the loop's own first point becomes a node, too
+        p, q = curve.curve.Value(curve.first), curve.pcurve.Value(curve.first)
+        node = CurveEnd(np.array([p.X(), p.Y(), p.Z()]), np.array([q.X(), q.Y()]))
+        marks[0], marks[-1] = (curve.first, node), (curve.last, node)
+    result = []
+    for (a, start), (b, end) in zip(marks, marks[1:]):
+        piece = replace(curve, first=float(a), last=float(b), start=start, end=end)
+        if isinstance(curve.curve, Geom_BSplineCurve) and isinstance(curve.pcurve, Geom2d_BSplineCurve):
+            piece.curve, piece.pcurve = curve.curve.Copy(), curve.pcurve.Copy()
+            piece.curve.Segment(piece.first, piece.last)
+            piece.pcurve.Segment(piece.first, piece.last)
+        result.append(piece)
+    return result
 
 
 class _Tracer:
-    def __init__(self, geometry: FaceGeometry, field: Field, tolerance: float):
-        self.g, self.field, self.tolerance = geometry, field, tolerance
+    def __init__(self, geometry: FaceGeometry, field: Field, tolerance: float, negligible: float = 0.0):
+        self.g, self.field, self.tolerance, self.negligible = geometry, field, tolerance, negligible
 
     def f(self, ab: np.ndarray) -> np.ndarray:
         return self.field(*self.g.evaluate(self.g.to_uv(ab)))
@@ -88,8 +157,45 @@ class _Tracer:
             cells = cells[0] * 2, cells[1] * 2
         if not chains:
             return []
+        self._borders, self._border = [], None
         crossings = self._border_crossings()
-        return [self._fit(*piece) for chain in self._attach(chains, crossings) for piece in self._cut(*chain)]
+        pieces = [piece for chain in self._attach(chains, crossings) for piece in self._cut(*chain)]
+        return [self._fit(*piece) for piece in pieces if not self._beside_the_border(piece[0])]
+
+    def _beside_the_border(self, chain: np.ndarray) -> bool:
+        if not self.negligible:
+            return False
+        if self._border is None:
+            lines = [b._at(np.linspace(b.first, b.last, 200))[0] for b in self._borders]
+            self._border = [(line, self.points(line)) for line in lines]
+            inner = self.g.to_ab(interior_points(self.g, 30))
+            self._majority = np.sign(np.sign(self.f(inner)).sum()) if len(inner) else 0
+        if not self._majority:
+            return False
+        at = np.linspace(0, len(chain) - 1, max(25, len(chain)))  # a short curve can be known at its ends only
+        chain = self._onto(np.stack([np.interp(at, np.arange(len(chain)), chain[:, i]) for i in (0, 1)], axis=1))
+        points = self.points(chain)
+        # without the curve, the smaller part counts as a part of the larger one. So look to the side of the smaller part
+        to_smaller = -self._majority * self._gradient(chain)
+        width, nearest = np.full(len(points), np.inf), np.empty_like(chain)
+        for line, on_line in self._border:
+            a, d = on_line[:-1], np.diff(on_line, axis=0)
+            t = np.clip(np.einsum("nki,ki->nk", points[:, None] - a, d) / np.maximum((d * d).sum(axis=1), 1e-300), 0, 1)
+            distance = np.linalg.norm(points[:, None] - a - t[..., None] * d, axis=-1)
+            there = line[:-1] + t[..., None] * np.diff(line, axis=0) - chain[:, None]
+            distance = np.where(np.einsum("nki,ni->nk", there, to_smaller) > 0, distance, np.inf)
+            k, rows = distance.argmin(axis=1), np.arange(len(points))
+            closer = distance[rows, k] < width
+            width[closer] = distance[rows, k][closer]
+            nearest[closer] = (line[k] + t[rows, k][:, None] * (line[k + 1] - line[k]))[closer]
+        if not width.max() < 0.03 * np.linalg.norm(np.diff(points, axis=0), axis=1).sum():
+            return False  # not a strip: the border that was found may be the one the curve ends on
+        # how far the strip is from the wall through the curve, whose normal is the normal there
+        shares = np.arange(1, 5) / 4
+        across = chain[:, None] + shares[:, None] * (nearest - chain)[:, None]
+        normals = self.g.evaluate(self.g.to_uv(chain))[1]
+        strip = self.points(across.reshape(-1, 2)).reshape(len(chain), -1, 3)
+        return bool(abs(np.einsum("nki,ni->nk", strip - points[:, None], normals)).max() < self.negligible)
 
     # --- 1. marching squares
     def _march(self, m: int, n: int) -> list | None:
@@ -132,11 +238,12 @@ class _Tracer:
                 link(*around)
             elif len(around) == 4:
                 saddle = self._saddle(a[i : i + 2], b[j : j + 2])
-                if saddle is not None:
-                    nodes["node", i, j] = saddle
+                middle = center[i, j] if saddle is None else saddle[1] > 0  # at the saddle, if there is one in the cell
+                if saddle is not None and saddle[2]:
+                    nodes["node", i, j] = saddle[0]
                     for k in around:
                         link(k, ("node", i, j))
-                elif center[i, j] == positive[i, j]:  # the corner (i, j) is connected with the opposite one
+                elif middle == positive[i, j]:  # the corner (i, j) is connected with the opposite one
                     link(around[0], around[1])
                     link(around[2], around[3])
                 else:
@@ -194,8 +301,11 @@ class _Tracer:
         values = self.f((ab[:, None] + shifts).reshape(-1, 2)).reshape(len(ab), 4)
         return np.stack([values[:, 0] - values[:, 1], values[:, 2] - values[:, 3]], axis=1) / (2 * h)
 
-    def _saddle(self, a: np.ndarray, b: np.ndarray) -> np.ndarray | None:
-        """The point in a cell where two branches of f = 0 cross, if they really do."""
+    def _saddle(self, a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, float, bool] | None:
+        """The saddle of f in a cell, its value there, and whether two branches of f = 0 cross in it.
+
+        They do if the value is 0. Otherwise they pass each other, and the sign says on which sides.
+        """
         x, h = np.array([a.mean(), b.mean()]), 1e-4
         low, high = np.array([a[0], b[0]]), np.array([a[1], b[1]])
         room = high - low
@@ -216,7 +326,9 @@ class _Tracer:
         curvature = abs(np.linalg.eigvalsh(hessian)).min()
         neck = 2 * np.sqrt(2 * abs(self.f(x[None])[0]) / curvature)  # gap between the two branches
         size = np.linalg.norm(np.diff(self.points(np.array([x, np.clip(x + 1e-3, 0, 1)])), axis=0)) / (1e-3 * np.sqrt(2))
-        return x if neck * size < 1e-5 and (x >= low - 0.1 * room).all() and (x <= high + 0.1 * room).all() else None
+        if (x < low - 0.1 * room).any() or (x > high + 0.1 * room).any():
+            return None
+        return x, float(self.f(x[None])[0]), bool(neck * size < 1e-5)
 
     # --- 2. where f = 0 leaves the face
     def _border_crossings(self) -> list[CurveEnd]:
@@ -225,6 +337,7 @@ class _Tracer:
             borders = [_Border(self.g, TopoDS.Edge(e), c) for e, c in _wire_edges(wire, TopoDS.Face(self.g.face.Oriented(TopAbs_FORWARD)))]
             if not borders:
                 continue
+            self._borders += borders
             samples = [b.samples() for b in borders]
             values = [self.f(b.inside(w, INSET)) for b, w in zip(borders, samples)]
             for k, (border, w, value) in enumerate(zip(borders, samples, values)):
@@ -249,18 +362,27 @@ class _Tracer:
                 a, b = np.where(fm == fa, middle, a), np.where(fm == fa, b, middle)
             at.append(np.where(fa != fb, (a + b) / 2, np.nan))
         at = np.where(np.isnan(at[1]), at[0], 2 * at[0] - at[1])
-        # where f isn't 0 along the border, its root on the border itself is more accurate
-        reach = 1e-3 * (border.last - border.first)
         low, high = sorted((border.first, border.last))
-        a, b = np.clip(at - reach, low, high), np.clip(at + reach, low, high)
-        fa, fb = self.f(border.inside(a, 0)), self.f(border.inside(b, 0))
-        clear = (np.minimum(abs(fa), abs(fb)) > 1e-7) & (np.sign(fa) != np.sign(fb))
-        for _ in range(50 if clear.any() else 0):
+        at = np.clip(at, low, high)
+        return [border.end_at(self._root_on_border(border, w, abs(b - a), low, high)) for w, a, b in zip(at.tolist(), lo.tolist(), hi.tolist())]
+
+    def _root_on_border(self, border: "_Border", near: float, step: float, low: float, high: float) -> float:
+        """Where f isn't 0 along the border, its root on the border itself is more accurate than one seen from inside.
+        At a flat angle it can be a few steps away."""
+        w = np.unique(np.clip(np.concatenate([near + step * np.linspace(-4, 4, 33), near + 1e-3 * step * np.linspace(-4, 4, 9)]), low, high))
+        f = self.f(border.inside(w, 0))
+        change = np.flatnonzero((np.sign(f[:-1]) != np.sign(f[1:])) & (np.minimum(abs(f[:-1]), abs(f[1:])) > 1e-13))
+        if not len(change) or abs(f).max() < 1e-8:
+            return near
+        k = change[abs((w[change] + w[change + 1]) / 2 - near).argmin()]
+        a, b, side = w[k], w[k + 1], np.sign(f[k])
+        for _ in range(60):
             middle = (a + b) / 2
-            same = np.sign(self.f(border.inside(middle, 0))) == np.sign(fa)
-            a, b = np.where(same, middle, a), np.where(same, b, middle)
-        at = np.where(clear, (a + b) / 2, np.clip(at, low, high))
-        return [border.end_at(float(w)) for w in at]
+            if np.sign(self.f(border.inside(np.array([middle]), 0))[0]) == side:
+                a = middle
+            else:
+                b = middle
+        return float((a + b) / 2)
 
     # --- 3. cut, drop, fit
     def _attach(self, chains: list, crossings: list[CurveEnd]):
@@ -342,12 +464,37 @@ class _Tracer:
                 break
         return ab
 
+    def _across(self, p: np.ndarray, q: np.ndarray, share: np.ndarray) -> np.ndarray:
+        """The curve between its neighbouring points p and q: the sign change closest to the line p-q, straight across it.
+
+        Following the slope of f instead can end on another curve, where two of them almost cross.
+        """
+        chord = q - p
+        middle, normal = p + share[:, None] * chord, np.stack([-chord[:, 1], chord[:, 0]], axis=1)
+        steps = np.concatenate([[0], np.geomspace(1e-7, 1, 36)])
+        steps = np.concatenate([-steps[:0:-1], steps])
+        at = np.clip(middle[:, None] + steps[:, None] * normal[:, None], 0, 1)
+        positive = self.f(at.reshape(-1, 2)).reshape(len(p), -1) > 0
+        change = positive[:, :-1] != positive[:, 1:]
+        away = np.where(change, np.maximum(abs(steps[:-1]), abs(steps[1:])), np.inf)
+        k, rows = away.argmin(axis=1), np.arange(len(p))
+        found = np.isfinite(away[rows, k])
+        result = np.full((len(p), 2), np.nan)
+        if found.any():
+            result[found] = self._roots(at[rows, k][found], at[rows, k + 1][found])
+        return result
+
     def _fit(self, chain: np.ndarray, start: CurveEnd | None, end: CurveEnd | None) -> TracedCurve:
         closed = start is None
         if closed:
             chain = _without_doubles(chain)
             chain = np.vstack([chain, chain[:1]]) if np.linalg.norm(chain[0] - chain[-1]) > 1e-12 else chain
-        ab, limit = self._spread(chain, 17, closed), 1500
+        known, ab, limit = _Known(self, chain), self._spread(chain, 17, closed), 1500
+        # A curve that meets the border at a very flat angle is ended a bit early, where it is a hair beside it. So the
+        # end is a bit off the curve, and the fit can't and needn't be better there
+        ends = self.points(chain[[0, -1]])
+        off = np.zeros(2) if closed else np.linalg.norm(self.points(self._onto(chain[[0, -1]])) - ends, axis=1)
+        off = np.where((off > 1e-8) & (off < 1e-4), off, 0)
         while True:
             points = self.points(ab)
             exact = self._exact_shape(ab, points, closed)
@@ -355,7 +502,10 @@ class _Tracer:
                 exact.start, exact.end = start, end
                 return exact
             t = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
-            uv_spline, xyz_spline, errors, middles = self._splines(t, ab, points, closed)
+            uv_spline, xyz_spline, errors = self._splines(t, ab, points, closed)
+            excused = (t[1:] < 1e3 * off[0]) | (t[:-1] > t[-1] - 1e3 * off[1])
+            excused[[0, -1]] |= off > 0
+            errors = np.where(excused & (errors < 2 * off.max()), 0, errors)
             if errors.max() <= self.tolerance or len(ab) > limit:
                 break
             # new samples where the fit is off, and next to there: at the kinks that the surface's knots cause,
@@ -363,7 +513,11 @@ class _Tracer:
             bad = errors > self.tolerance
             bad[1:] |= errors[:-1] > self.tolerance
             bad[:-1] |= errors[1:] > self.tolerance
-            ab = np.insert(ab, np.flatnonzero(bad) + 1, middles[bad], axis=0)
+            new = known.between(points[:-1][bad], points[1:][bad])
+            good = ~np.isnan(new[:, 0])
+            if not good.any():
+                break
+            ab = np.insert(ab, np.flatnonzero(bad)[good] + 1, new[good], axis=0)
         error = float(errors.max())
         if error > 1e-5:
             raise TraceError(f"a silhouette curve can't be fitted (error {error:.2g})")
@@ -394,12 +548,24 @@ class _Tracer:
             splines = [_cut_out(interpolate(wide, wrap(x)), 0.0, lap) for x in (uv, points)]
         else:
             splines = [interpolate(t, x) for x in (uv, points)]
-        middle = (t[1:] + t[:-1]) / 2
-        fitted_uv = splines[0](middle)
+        # the error in three places between the samples: next to a kink or a pole, one isn't enough
+        step = np.diff(t)
+        between = (t[:-1, None] + step[:, None] * _PLACES).ravel()
+        fitted_uv = splines[0](between)
         true = self._onto(self.g.to_ab(fitted_uv))
         on_surface = self.g.evaluate(fitted_uv)[0]
-        errors = np.maximum(np.linalg.norm(self.points(true) - on_surface, axis=1), np.linalg.norm(splines[1](middle) - on_surface, axis=1))
-        return splines[0], splines[1], errors, true
+        off = np.linalg.norm(self.points(true) - on_surface, axis=1)
+        for i in np.flatnonzero((off > self.tolerance) & (off < 2)) if 3 * len(_PLACES) < len(off) else ():
+            # following the slope of f, this can have ended on another curve. Look straight across instead
+            k = i // len(_PLACES)
+            found = self._across(self.g.to_ab(fitted_uv[i : i + 1]) - (ab[k + 1] - ab[k]) / 2, self.g.to_ab(fitted_uv[i : i + 1]) + (ab[k + 1] - ab[k]) / 2, np.array([0.5]))
+            if not np.isnan(found[0, 0]):
+                off[i] = min(off[i], float(np.linalg.norm(self.points(found)[0] - on_surface[i])))
+        # also in (u, v): close to a pole, an error that is nothing in space can cross the neighbouring edge there
+        in_uv = 3 * np.linalg.norm(true - self.g.to_ab(fitted_uv), axis=1)
+        off = np.where(off <= self.tolerance, np.maximum(off, np.minimum(in_uv, 1e-5)), off)
+        errors = np.maximum(off, np.linalg.norm(splines[1](between) - on_surface, axis=1))
+        return splines[0], splines[1], errors.reshape(len(step), -1).max(axis=1)
 
     def _exact_shape(self, ab, points, closed) -> TracedCurve | None:
         """Straight lines (on cylinders and cones) and circles (on spheres) instead of splines."""
@@ -429,15 +595,46 @@ class _Tracer:
             angle[-1] = 2 * np.pi
         if not (np.diff(angle) > 0).all():
             return None
-        spline = self._splines(angle, ab, points, closed)
+        uv_spline, _, errors = self._splines(angle, ab, points, closed)
         # the pcurve and the circle must be at the same place at every angle
-        middle = (angle[1:] + angle[:-1]) / 2
-        on_circle = center + radius * (np.cos(middle)[:, None] * x + np.sin(middle)[:, None] * y)
-        error = float(np.linalg.norm(self.g.evaluate(spline[0](middle))[0] - on_circle, axis=1).max())
+        between = (angle[:-1, None] + np.diff(angle)[:, None] * _PLACES).ravel()
+        on_circle = center + radius * (np.cos(between)[:, None] * x + np.sin(between)[:, None] * y)
+        error = max(float(errors.max()), float(np.linalg.norm(self.g.evaluate(uv_spline(between))[0] - on_circle, axis=1).max()))
         if error > self.tolerance:
             return None
         shape = Geom_Circle(gp_Ax2(gp_Pnt(*map(float, center)), gp_Dir(*map(float, z)), gp_Dir(*map(float, x))), float(radius))
-        return TracedCurve(shape, to_curve(spline[0]), 0.0, float(angle[-1]), None, None, points, uv, error)
+        return TracedCurve(shape, to_curve(uv_spline), 0.0, float(angle[-1]), None, None, points, uv, error)
+
+
+class _Known:
+    """Accurate points of one curve in order, to find more points between two of them."""
+
+    def __init__(self, tracer: _Tracer, chain: np.ndarray):
+        self.tracer, self.ab, self.points = tracer, chain, tracer.points(chain)
+
+    def between(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        """For pairs of points on the curve: (a, b) of a point about halfway between them, or nan."""
+        along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(self.points, axis=0), axis=1))])
+        start, end = self._length_at(a, along), self._length_at(b, along)
+        closed = np.linalg.norm(self.points[0] - self.points[-1]) < 1e-9
+        end = np.where(closed & (end < start), along[-1], end)
+        want = (start + end) / 2
+        k = np.clip(np.searchsorted(along, want) - 1, 0, len(along) - 2)
+        new = self.tracer._across(self.ab[k], self.ab[k + 1], (want - along[k]) / np.maximum(along[k + 1] - along[k], 1e-300))
+        points = self.tracer.points(new)
+        good = ~np.isnan(new[:, 0]) & (np.minimum(np.linalg.norm(points - a, axis=1), np.linalg.norm(points - b, axis=1)) > 1e-8)
+        for k in np.flatnonzero(good)[np.argsort(-want[good])]:
+            at = int(np.searchsorted(along, want[k]))
+            self.ab, self.points = np.insert(self.ab, at, new[k], axis=0), np.insert(self.points, at, points[k], axis=0)
+        new[~good] = np.nan
+        return new
+
+    def _length_at(self, p: np.ndarray, along: np.ndarray) -> np.ndarray:
+        a, d = self.points[:-1], np.diff(self.points, axis=0)
+        size = np.maximum((d * d).sum(axis=1), 1e-300)
+        t = np.clip(np.einsum("nki,ki->nk", p[:, None] - a, d) / size, 0, 1)
+        k = np.linalg.norm(p[:, None] - a - t[..., None] * d, axis=-1).argmin(axis=1)
+        return along[k] + t[np.arange(len(p)), k] * np.sqrt(size[k])
 
 
 class _Border:

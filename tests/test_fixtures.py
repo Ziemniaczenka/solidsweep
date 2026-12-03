@@ -1,4 +1,4 @@
-"""M0: every fixture builds and is a valid solid."""
+"""Every fixture builds and is a valid solid."""
 
 import math
 

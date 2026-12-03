@@ -1,16 +1,18 @@
-"""Booleans with a time limit. OCCT's fuse sometimes never returns, so it runs in a process of its own."""
+"""Booleans with a time limit. OCCT's Booleans sometimes never return, so they run in a process of their own."""
 
 import atexit
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
 from OCP.BinTools import BinTools
-from OCP.TopoDS import TopoDS_Shape
+from OCP.TopAbs import TopAbs_SOLID
+from OCP.TopoDS import TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
-from ..geom.topo import compound
+from ..geom.topo import compound, explore
 from .result import SweepError
 
 TIME_LIMIT = 60.0  # seconds for one Boolean
@@ -23,22 +25,24 @@ class _Worker:
         self._process: subprocess.Popen | None = None
         self._folder: Path | None = None
 
-    def fuse(self, solids: list[TopoDS_Shape], fuzzy: float, limit: float) -> TopoDS_Shape:
+    def run(self, operation: str, shapes: Iterable[TopoDS_Shape], fuzzy: float, limit: float) -> TopoDS_Shape:
         self._start()
         source, target = self._folder / "in.bin", self._folder / "out.bin"
-        BinTools.Write_s(compound(solids), str(source))  # one file, so shared faces stay shared
+        BinTools.Write_s(compound(shapes), str(source))  # one file, so shared faces stay shared
         try:
-            self._process.stdin.write(f"{source}\t{target}\t{fuzzy!r}\t{limit!r}\n")
+            self._process.stdin.write(f"{operation}\t{source}\t{target}\t{fuzzy!r}\t{limit!r}\n")
             self._process.stdin.flush()
-            while (line := self._process.stdout.readline()) and not line.startswith("fuse:"):
+            while (line := self._process.stdout.readline()) and not line.startswith("answer:"):
                 pass  # something OCCT printed
-        except BaseException:  # also Ctrl+C: the answer would come later and be taken for the next one
+        except OSError:  # the process is gone
+            line = ""
+        except BaseException:  # Ctrl+C: the answer would come later and be taken for the next one
             self.stop()
             raise
-        if not line:  # the process has ended
+        if not line:
             self.stop()
             raise SweepError(f"a Boolean took longer than {limit:g} s or crashed, and was stopped")
-        answer = line.removeprefix("fuse:").strip()
+        answer = line.removeprefix("answer:").strip()
         if answer != "ok":
             raise SweepError(answer)
         result = TopoDS_Shape()
@@ -51,7 +55,7 @@ class _Worker:
         self.stop()
         self._folder = Path(tempfile.mkdtemp(prefix="solidsweep_"))
         self._process = subprocess.Popen(
-            [sys.executable, str(Path(__file__).with_name("fuse_worker.py"))],
+            [sys.executable, str(Path(__file__).with_name("boolean_worker.py"))],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -64,8 +68,11 @@ class _Worker:
         if self._process is not None:
             self._process.kill()
             self._process.wait()
-            self._process.stdin.close()
-            self._process.stdout.close()
+            for pipe in (self._process.stdin, self._process.stdout):
+                try:
+                    pipe.close()
+                except OSError:  # unsent text to a process that is gone
+                    pass
             self._process = None
         if self._folder is not None:
             shutil.rmtree(self._folder, ignore_errors=True)
@@ -81,4 +88,9 @@ def fuse(solids: list[TopoDS_Shape], fuzzy: float, limit: float | None = None) -
 
     Never with the glue option: these solids overlap, and then it gives a wrong result that OCCT still calls valid.
     """
-    return _worker.fuse(solids, fuzzy, TIME_LIMIT if limit is None else limit)
+    return _worker.run("fuse", solids, fuzzy, TIME_LIMIT if limit is None else limit)
+
+
+def cells(faces: list[TopoDS_Face], fuzzy: float, limit: float | None = None) -> list[TopoDS_Solid]:
+    """The cells that faces divide space into. Neighbours share the faces between them."""
+    return list(explore(_worker.run("cells", faces, fuzzy, TIME_LIMIT if limit is None else limit), TopAbs_SOLID))

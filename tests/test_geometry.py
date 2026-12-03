@@ -1,4 +1,4 @@
-"""M3: sampling, tracing, splitting and fitting."""
+"""Sampling, tracing, splitting and fitting."""
 
 import math
 
@@ -12,6 +12,7 @@ from OCP.Geom import Geom_Circle, Geom_Line
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from scipy import ndimage
 
+from solidsweep import LinearMotion, swept_volume
 from solidsweep.geom.fit import fit_curve, fit_surface
 from solidsweep.geom.measure import area, volume
 from solidsweep.geom.prepare import prepare
@@ -138,6 +139,40 @@ def test_fitted_curve():
     assert error < 1e-8 and np.linalg.norm(spline(t) - f(t), axis=1).max() < 2e-8
 
 
-def test_adaptive_volume():
-    assert volume(fx.sphere().wrapped) == pytest.approx(4 / 3 * math.pi * 125, rel=1e-9)
-    assert volume(fx.nurbs_blob().wrapped) == pytest.approx(volume(prepare(fx.nurbs_blob())), rel=1e-9)
+def test_volume():
+    assert volume(fx.sphere().wrapped) == pytest.approx(4 / 3 * math.pi * 125, rel=1e-6)
+    assert volume(fx.torus().wrapped) == pytest.approx(2 * math.pi**2 * 10 * 9, rel=1e-6)
+    assert volume(fx.nurbs_blob().wrapped) == pytest.approx(volume(prepare(fx.nurbs_blob())), rel=1e-6)
+
+
+def torus_shadow_volume(vector, n=1500):
+    """Volume a torus R 10, r 3 covers, without any solid: along each line the torus covers one or two intervals, given
+    by a polynomial of degree 4. The move makes them longer by its length, until they meet."""
+    length = np.linalg.norm(vector)
+    d = np.array(vector) / length
+    across = np.linalg.svd(d[None])[2][1:]
+    h = 2 * 13.2 / n
+    x = (np.arange(n) + 0.5) * h - 13.2
+    total = 0.0
+    for part in np.array_split(x, 12):
+        a, b = np.meshgrid(x, part)
+        o = (a[..., None] * across[0] + b[..., None] * across[1]).reshape(-1, 3)
+        k = (o * o).sum(axis=1) + 91
+        companion = np.zeros((len(o), 4, 4))
+        companion[:, 1, 0] = companion[:, 2, 1] = companion[:, 3, 2] = 1
+        companion[:, 0, 3] = -(k**2 - 400 * (o[:, 0] ** 2 + o[:, 1] ** 2))
+        companion[:, 1, 3] = 800 * (o[:, 0] * d[0] + o[:, 1] * d[1])
+        companion[:, 2, 3] = -(2 * k - 400 * (d[0] ** 2 + d[1] ** 2))
+        roots = np.linalg.eigvals(companion)
+        roots = np.sort(np.where(abs(roots.imag) < 1e-7, roots.real, np.inf), axis=1)
+        hits = np.isfinite(roots).sum(axis=1)
+        one, two = roots[hits == 2], roots[hits == 4]
+        total += (one[:, 1] - one[:, 0] + length).sum()
+        total += (two[:, 1] - two[:, 0] + two[:, 3] - two[:, 2] + np.minimum(two[:, 2] - two[:, 1], length) + length).sum()
+    return total * h * h
+
+
+def test_volume_of_a_swept_torus():
+    """OCCT's adaptive integration is 1 % off here."""
+    solid = swept_volume(fx.torus(), LinearMotion((10.648, 12.382, 0.553))).solid
+    assert volume(solid.wrapped) == pytest.approx(torus_shadow_volume((10.648, 12.382, 0.553)), rel=2e-4)

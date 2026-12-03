@@ -22,7 +22,7 @@ class SweepReport:
     fused: int = 0  # of these: pieces whose sweep runs into the body, so that a Boolean was needed
     fit_error: float = 0.0  # mm: largest distance between a fitted curve and the true one
     fuzzy: float = 0.0  # mm: tolerance of the Boolean, if there was one
-    fallback_used: bool = False  # D, from milestone M6
+    fallback_used: bool = False  # the result comes from the cell method (trimmer.py)
     warnings: list[str] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)  # seconds per stage
 

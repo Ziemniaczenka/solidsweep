@@ -7,7 +7,7 @@ Closer points get the exact test: OCCT's solid classifier and its point-face dis
 import numpy as np
 from build123d import Solid
 from OCP.BRep import BRep_Tool
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeVertex
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy, BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeVertex
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -29,23 +29,26 @@ class BodyField:
     Args:
         solid: the body at rest
         deflection: how far the mesh may be off the surface. Default: 1/4000 of the body's diagonal
+        rough: a coarser mesh and grid. Faster for up to some 10,000 points. The answers are just as exact
     """
 
-    def __init__(self, solid: Solid, deflection: float | None = None):
+    def __init__(self, solid: Solid, deflection: float | None = None, rough: bool = False):
         self.shape = BRepBuilderAPI_Copy(solid.wrapped, True, False).Shape()  # a copy: meshing writes into the shape
         box = solid.bounding_box()
         self.diagonal = box.diagonal
-        deflection = deflection or self.diagonal / 4000
+        deflection = deflection or self.diagonal / (1500 if rough else 4000)
+        self._cells = 18 if rough else 36
         BRepMesh_IncrementalMesh(self.shape, deflection, False, 0.3, True)
         self.faces = unique(self.shape, TopAbs_FACE)
         self._geometry = [FaceGeometry(f) for f in self.faces]
+        self._planes = [g.surface.Plane() if g.is_plane else None for g in self._geometry]
         self._locate = [None if g.is_plane else Extrema_GenLocateExtPS(g.surface, 1e-10, 1e-10) for g in self._geometry]
         nodes, triangles, owner, measured = self._collect()
         self.vertices = nodes[:, :3]
         self.near = 2 * max(deflection, measured) + 1e-6  # deflection + the same again as margin
         self._classifier = BRepClass3d_SolidClassifier(self.shape)
 
-        corners, self._owner = _subdivide(nodes[triangles], owner, self.diagonal / 90)
+        corners, self._owner = _subdivide(nodes[triangles], owner, self.diagonal / (40 if rough else 90))
         corners, self._uv = corners[..., :3], corners[..., 3:]
         self._corners, self._triangles = corners, _Triangles(corners)
         centers = corners.mean(axis=1)
@@ -142,7 +145,7 @@ class BodyField:
     # --- the grid: distance at nodes, and the sign where it is certain
     def _build_grid(self):
         low, high = self.vertices.min(axis=0), self.vertices.max(axis=0)
-        self._step = float((high - low).max() / 36)
+        self._step = float((high - low).max() / self._cells)
         self._low = low - 2 * self._step
         count = np.ceil((high - low) / self._step).astype(int) + 5
         axes = [self._low[i] + self._step * np.arange(count[i]) for i in range(3)]
@@ -203,44 +206,90 @@ class BodyField:
         return result
 
     def inside(self, q: np.ndarray) -> np.ndarray:
-        """True for points in the solid or on its surface. Exact: the mesh only decides where it is certain."""
+        """True for points in the solid. Close to the surface the normal of the closest surface point decides: OCCT's
+        classifier is wrong there now and then."""
         low, high = self.bounds(q)
         todo = np.flatnonzero((low <= 0) & (high >= 0))
         low[todo], high[todo] = self.mesh_bounds(q[todo])
         result = high < 0
         todo = np.flatnonzero((low <= 0) & (high >= 0))
-        result[todo] = self.classify(q[todo]) <= 0
+        result[todo] = self.exact(q[todo]) < 0
         return result
 
     def exact(self, q: np.ndarray) -> np.ndarray:
         """Signed distance from OCCT, to every face the mesh can't rule out.
 
         Usually the closest surface point lies inside a face. Then a local search from the mesh finds it, and the
-        normal there gives the sign. Near edges OCCT's full search and its classifier take over.
+        normal there gives the sign. Near edges OCCT's full search takes over, and _sign_at_edge().
         """
         q = np.asarray(q, float)
         if not len(q):
             return np.zeros(0)
         point, triangle, mesh_distance = self._faces_near(q)
+        face = self._owner[triangle]
         start = _barycentric(q[point], self._corners[triangle], self._uv[triangle])
         best, feet = np.full(len(q), np.inf), {}
-        for i, f, uv, d in zip(point.tolist(), self._owner[triangle].tolist(), start.tolist(), mesh_distance.tolist()):
+        for k, (i, f, uv, d) in enumerate(zip(point.tolist(), face.tolist(), start.tolist(), mesh_distance.tolist())):
             if d - self.near >= best[i]:
                 continue
             distance, uv = self._to_face(gp_Pnt(*q[i].tolist()), f, uv, d + self.near)
             if distance < best[i]:
-                best[i], feet[i] = distance, None if uv is None else (f, uv)
-        sign = np.empty(len(q))
-        by_face = {}
-        for i, foot in feet.items():
-            by_face.setdefault(None if foot is None else foot[0], []).append(i)
+                best[i], feet[i] = distance, (f, uv, k)
+        sign, by_face = np.empty(len(q)), {}
+        for i, (f, uv, _) in feet.items():
+            by_face.setdefault(None if uv is None else f, []).append(i)
+        again = []
         for f, mine in by_face.items():
             if f is None:
-                sign[mine] = self.classify(q[mine])
-            else:
-                points, normals = self._geometry[f].evaluate(np.array([feet[i][1] for i in mine]))
-                sign[mine] = np.sign(((q[mine] - points) * normals).sum(axis=1))
+                for i in mine:
+                    sign[i] = self._sign_at_edge(q[i], face[point == i], start[point == i])
+                continue
+            points, normals = self._geometry[f].evaluate(np.array([feet[i][1] for i in mine]))
+            gap = q[mine] - points
+            height = (gap * normals).sum(axis=1)
+            sign[mine] = np.sign(height)
+            # at a pole the search can stop too early. The way to the closest point is always along the normal
+            off = np.linalg.norm(gap - height[:, None] * normals, axis=1) > 1e-7
+            again += np.array(mine)[off].tolist()
+        for i in again:
+            best[i] = min(self._full_search(gp_Pnt(*q[i].tolist()), f) for f in face[point == i].tolist())
+            sign[i] = self._sign_at_edge(q[i], face[point == i], start[point == i])
         return best * sign
+
+    def _sign_at_edge(self, q: np.ndarray, faces: np.ndarray, starts: np.ndarray) -> float:
+        """Side of a point whose closest surface point is on an edge: of the faces that meet there, the one that is seen
+        most from above knows. OCCT's classifier is wrong now and then, so it is only asked if that isn't clear."""
+        vertex, found = BRepBuilderAPI_MakeVertex(gp_Pnt(*q.tolist())).Vertex(), []
+        for f, uv in zip(faces.tolist(), starts.tolist()):
+            search = BRepExtrema_DistShapeShape(vertex, self.faces[f])
+            at = search.PointOnShape2(1)
+            if self._geometry[f].is_plane:
+                uv = ElSLib.Parameters_s(self._planes[f], at)
+            else:
+                self._locate[f].Perform(at, *uv, False)
+                if not self._locate[f].IsDone() or self._locate[f].SquareDistance() > 1e-12:
+                    continue
+                uv = self._locate[f].Point().Parameter()[-2:]
+            normal = self._geometry[f].evaluate(np.array([uv]))[1][0]
+            found.append((search.Value(), float((q - [at.X(), at.Y(), at.Z()]) @ normal)))
+        closest = min((d for d, _ in found), default=0.0)
+        height = max((h for d, h in found if d < closest + 1e-7), key=abs, default=0.0)
+        return float(np.sign(height)) if abs(height) > 0.5 * closest > 0 else self.classify(q[None])[0]
+
+    def line_distance(self, a: np.ndarray, b: np.ndarray) -> float:
+        """Smallest signed distance between the solid and the points of the line from a to b.
+
+        OCCT's distance between an edge and a solid finds about the right place, but where the line runs along a surface
+        the result can be some 1e-4 too large. So the search goes on from there, near and far.
+        """
+        line = BRepBuilderAPI_MakeEdge(gp_Pnt(*a.tolist()), gp_Pnt(*b.tolist())).Edge()
+        at = BRepExtrema_DistShapeShape(line, self.shape).PointOnShape1(1)
+        length = float(np.linalg.norm(b - a))
+        t = np.linalg.norm(np.array([at.X(), at.Y(), at.Z()]) - a) / length
+        distance = lambda i, x: self.exact(a + x[:, None] * (b - a))
+        reach = np.array([0.3, 0.03, 0.003, 1e-4]) * self.diagonal / length
+        low, high = np.clip(t - reach, 0, 1), np.clip(t + reach, 0, 1)
+        return float(min(distance(None, np.array([t])).min(), minimum(distance, low, high, np.full(4, 1e-6 / length)).min()))
 
     def _to_face(self, p: gp_Pnt, face: int, uv: list[float], limit: float) -> tuple[float, tuple[float, float] | None]:
         """Distance to a face, and (u, v) of the closest point if it lies inside the face, not on its border.
@@ -249,23 +298,20 @@ class BodyField:
         """
         geometry = self._geometry[face]
         if geometry.is_plane:
-            plane = geometry.surface.Plane()
+            plane = self._planes[face]
             distance, at = plane.Distance(p), ElSLib.Parameters_s(plane, p)
-            if distance <= limit and geometry.state([at])[0] == TopAbs_IN:
-                return distance, at
         else:
             search = self._locate[face]
             search.Perform(p, *uv, False)
-            if search.IsDone() and search.SquareDistance() <= limit**2:
-                distance, at = search.SquareDistance() ** 0.5, search.Point().Parameter()
-                at = at[-2:]
-                if geometry.state([at])[0] == TopAbs_IN:
-                    # at a pole the search can stop too early. The way to the closest point is always along the normal
-                    (foot,), (normal,) = geometry.evaluate(np.array([at]))
-                    gap = np.array([p.X(), p.Y(), p.Z()]) - foot
-                    if np.linalg.norm(gap - (gap @ normal) * normal) < 1e-7:
-                        return distance, at
-        return BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(p).Vertex(), self.faces[face]).Value(), None
+            if not search.IsDone():
+                return self._full_search(p, face), None
+            distance, at = search.SquareDistance() ** 0.5, search.Point().Parameter()[-2:]
+        if distance <= limit and geometry.state([at])[0] == TopAbs_IN:
+            return distance, at
+        return self._full_search(p, face), None
+
+    def _full_search(self, p: gp_Pnt, face: int) -> float:
+        return BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(p).Vertex(), self.faces[face]).Value()
 
 
 def _subdivide(corners: np.ndarray, owner: np.ndarray, longest: float) -> tuple[np.ndarray, np.ndarray]:
@@ -341,3 +387,40 @@ def _barycentric(q: np.ndarray, corners: np.ndarray, values: np.ndarray) -> np.n
     weights = np.stack([(g22 * r1 - g12 * r2) / det, (g11 * r2 - g12 * r1) / det], axis=1)
     weights = np.clip(np.hstack([1 - weights.sum(axis=1, keepdims=True), weights]), 0, 1)
     return np.einsum("nk,nkd->nd", weights / weights.sum(axis=1, keepdims=True), values)
+
+
+def minimum(f, a: np.ndarray, b: np.ndarray, tolerance: np.ndarray, rounds: int = 40) -> np.ndarray:
+    """Brent's bounded minimisation for many functions at once. f(i, x): values of the functions number i at x."""
+    golden = (3 - np.sqrt(5)) / 2
+    everyone = np.arange(len(a))
+    x = a + golden * (b - a)
+    w, v = x.copy(), x.copy()
+    fx = f(everyone, x)
+    fw, fv = fx.copy(), fx.copy()
+    d, e = np.zeros_like(a), np.zeros_like(a)
+    for _ in range(rounds):
+        middle = (a + b) / 2
+        i = np.flatnonzero(abs(x - middle) > 2 * tolerance - (b - a) / 2)
+        if not len(i):
+            break
+        r, q = (x - w)[i] * (fx - fv)[i], (x - v)[i] * (fx - fw)[i]
+        p = (x - v)[i] * q - (x - w)[i] * r
+        q = 2 * (q - r)
+        p = np.where(q > 0, -p, p)
+        q = abs(q)
+        parabola = (abs(p) < abs(q * e[i] / 2)) & (p > q * (a - x)[i]) & (p < q * (b - x)[i])
+        rest = np.where(x[i] >= middle[i], (a - x)[i], (b - x)[i])
+        e[i] = np.where(parabola, d[i], rest)
+        d[i] = np.where(parabola, p / np.where(q > 0, q, 1), golden * rest)
+        u = x[i] + np.where(abs(d[i]) >= tolerance[i], d[i], np.where(d[i] >= 0, tolerance[i], -tolerance[i]))
+        u = np.clip(u, a[i], b[i])
+        fu = f(i, u)
+        better = fu <= fx[i]
+        a[i] = np.where(better, np.where(u >= x[i], x[i], a[i]), np.where(u < x[i], u, a[i]))
+        b[i] = np.where(better, np.where(u >= x[i], b[i], x[i]), np.where(u < x[i], b[i], u))
+        second = ~better & ((fu <= fw[i]) | (w[i] == x[i]))
+        third = ~better & ~second & ((fu <= fv[i]) | (v[i] == x[i]) | (v[i] == w[i]))
+        v[i], fv[i] = np.where(better | second, w[i], np.where(third, u, v[i])), np.where(better | second, fw[i], np.where(third, fu, fv[i]))
+        w[i], fw[i] = np.where(better, x[i], np.where(second, u, w[i])), np.where(better, fx[i], np.where(second, fu, fw[i]))
+        x[i], fx[i] = np.where(better, u, x[i]), np.where(better, fu, fx[i])
+    return fx
