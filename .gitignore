@@ -1,0 +1,21 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Intermediate shapes of the engine (swept_volume(..., debug="debug"))
+debug/
+
+# OCP CAD Viewer local state
+.ocp_vscode
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.swp

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "solidsweep"
+version = "0.1.0"
+description = "Solid sweep for build123d: the volume a solid covers while it moves"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["build123d==0.13.0", "numpy", "scipy"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+examples = ["ocp_vscode", "ipykernel"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = "-m 'not slow'"
+markers = ["slow: long Monte Carlo runs (200,000 points). Run them with: pytest -m slow"]

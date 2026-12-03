@@ -1,0 +1,41 @@
+"""What the engine returns."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from time import perf_counter
+
+from build123d import Solid
+
+
+class SweepError(RuntimeError):
+    """No correct solid was found. The engine never returns one that failed a check."""
+
+
+@dataclass
+class SweepReport:
+    """How a result was made."""
+
+    intervals: list[tuple[float, float]] = field(default_factory=list)
+    body_faces: int = 0
+    pieces: int = 0  # faces after cutting along the silhouettes
+    front: int = 0  # of these: pieces that move outwards
+    fused: int = 0  # of these: pieces whose sweep runs into the body, so that a Boolean was needed
+    fit_error: float = 0.0  # mm: largest distance between a fitted curve and the true one
+    fuzzy: float = 0.0  # mm: tolerance of the Boolean, if there was one
+    fallback_used: bool = False  # D, from milestone M6
+    warnings: list[str] = field(default_factory=list)
+    timings: dict[str, float] = field(default_factory=dict)  # seconds per stage
+
+    @contextmanager
+    def timed(self, stage: str):
+        start = perf_counter()
+        try:
+            yield
+        finally:
+            self.timings[stage] = self.timings.get(stage, 0.0) + perf_counter() - start
+
+
+@dataclass
+class SweepResult:
+    solid: Solid
+    report: SweepReport
