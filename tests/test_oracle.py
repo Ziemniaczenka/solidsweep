@@ -41,7 +41,7 @@ def test_field_bounds_are_never_wrong(name):
     assert abs(field.exact(q[:300]) - want[:300]).max() < 1e-6
 
 
-@pytest.mark.parametrize("name", fx.BODIES)
+@pytest.mark.parametrize("name", [n if n not in ("nurbs_blob", "circle_to_square", "torus") else pytest.param(n, marks=pytest.mark.slow) for n in fx.BODIES])
 def test_field_signs(name):
     """Near the surface the mesh may not decide. Compare every sign it gives with OCCT's classifier."""
     field = BodyField(fx.BODIES[name]())
@@ -107,7 +107,7 @@ def _vector_box(v):
 
 @pytest.mark.parametrize(
     "make",
-    [*(pytest.param(lambda v=v: _vector_box(v), id=f"T-A1 {v}") for v in fx.VECTORS), pytest.param(_arc_sphere, id="T-F1"), pytest.param(_spline_cylinder, id="T-F3")],
+    [*(pytest.param(lambda v=v: _vector_box(v), id=f"T-A1 {v}", marks=pytest.mark.slow) for v in fx.VECTORS), pytest.param(_arc_sphere, id="T-F1"), pytest.param(_spline_cylinder, id="T-F3")],
 )
 def test_mc_volume_matches_the_formula(make):
     body, motion, want = make()
@@ -115,6 +115,7 @@ def test_mc_volume_matches_the_formula(make):
     assert abs(volume - want) < 3 * sigma
 
 
+@pytest.mark.slow
 def test_boundary_drawn_by_a_curved_surface_and_by_edges():
     """0.005 mm off must show up here too, in both directions."""
     body, motion = fx.cylinder(), LinearMotion((10, 0, 0))
@@ -126,6 +127,7 @@ def test_boundary_drawn_by_a_curved_surface_and_by_edges():
         assert off.max() == pytest.approx(0.005, abs=1e-5)
 
 
+@pytest.mark.slow
 def test_distance_where_occts_own_is_too_large():
     """On one wall of this sweep, OCCT's distance between a line and the solid is up to 2e-4 too large."""
     body, motion = fx.nurbs_blob(), LinearMotion((-0.269, -0.341, -0.706))
@@ -140,6 +142,7 @@ def test_rotation():
     assert abs(volume - want) < 3 * sigma
 
 
+@pytest.mark.slow
 def test_comparison_finds_mistakes():
     """It must accept the right solid, and reject one that is 0.05 mm too big on one side or misses a piece."""
     body, motion = fx.box(), LinearMotion((10, 0, 0))

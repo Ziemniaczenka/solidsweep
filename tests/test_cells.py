@@ -18,6 +18,7 @@ from OCP.TopoDS import TopoDS
 from solidsweep import LinearMotion, SweepError, swept_volume
 from solidsweep.engine.assemble import problem_with, self_intersections
 from solidsweep.engine.straight import StraightPointTest, _Pieces
+from solidsweep.engine.trimmer import covered_boundary, covered_volume
 from solidsweep.engine.walls import improve_wall
 from solidsweep.geom.measure import area, volume
 from solidsweep.geom.prepare import prepare
@@ -26,7 +27,6 @@ from solidsweep.geom.sampling import FaceGeometry
 from solidsweep.geom.split import split_body, split_faces
 from solidsweep.geom.topo import ShapeMap, compound, explore
 from solidsweep.geom.tracer import cut_at_folds
-from solidsweep.oracle import SweptOracle, boundary_check, mc_compare
 
 TOLERANCE = 1e-4
 
@@ -34,24 +34,19 @@ TOLERANCE = 1e-4
 def check(body, vector, result):
     solid = fx.assert_valid_solid(result.solid)
     assert self_intersections(solid.wrapped) is None
-    motion = LinearMotion(vector)
-    oracle = SweptOracle(body, motion)
-    found = mc_compare(solid, motion, body, 20_000, TOLERANCE, oracle=oracle)
-    assert len(found.missed) == len(found.too_much) == 0
-    assert abs(volume(solid.wrapped) - found.volume) < 3 * found.sigma
-    assert boundary_check(solid, motion, body, 2000, oracle=oracle).max() < TOLERANCE
+    fx.assert_covers(solid, body, LinearMotion(vector))
 
 
 # --- what the fuse can't do
 @pytest.mark.parametrize(
     "make, vector",
     [
-        pytest.param(fx.torus, (7, 5, 3), id="T-A8"),
-        pytest.param(fx.torus, (10.648, 12.382, 0.553), id="T-A9"),
-        pytest.param(fx.torus, (-0.47, -0.316, 0.263), id="T-A10"),
-        pytest.param(fx.nurbs_blob, (4.942, 5.869, -2.469), id="T-A11"),
-        pytest.param(fx.circle_to_square, (-8.467, -2.414, -5.928), id="T-A12"),
-        pytest.param(fx.ffc_guide, (6.907, 16.421, 6.604), id="T-A13"),
+        pytest.param(fx.torus, (7, 5, 3), id="T-A8", marks=pytest.mark.slow),
+        pytest.param(fx.torus, (10.648, 12.382, 0.553), id="T-A9", marks=pytest.mark.slow),
+        pytest.param(fx.torus, (-0.47, -0.316, 0.263), id="T-A10", marks=pytest.mark.slow),
+        pytest.param(fx.nurbs_blob, (4.942, 5.869, -2.469), id="T-A11", marks=pytest.mark.slow),
+        pytest.param(fx.circle_to_square, (-8.467, -2.414, -5.928), id="T-A12", marks=pytest.mark.slow),
+        pytest.param(fx.ffc_guide, (6.907, 16.421, 6.604), id="T-A13", marks=pytest.mark.slow),
     ],
 )
 def test_hard_cases(make, vector):
@@ -59,6 +54,7 @@ def test_hard_cases(make, vector):
     check(body, vector, swept_volume(body, LinearMotion(vector)))
 
 
+@pytest.mark.slow
 @pytest.mark.xfail(raises=SweepError, strict=True, reason="silhouettes almost along edges: OCCT loses intersections there")
 def test_loft_that_still_fails():
     swept_volume(fx.circle_to_square(), LinearMotion((-1.268, 4.501, 8.972)))
@@ -80,7 +76,12 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize("name, vector", [pytest.param(n, v, id=f"{n} {tuple(round(x, 2) for x in v)}") for n, v in CASES])
+QUICK = [CASES[2], CASES[5], ("sphere", (7, 5, 3)), ("tombstone", (10, 0, 0)), ("l_shape", (10, 10, 0)), ("cavity_box", (3, 2, 1))]
+
+
+@pytest.mark.parametrize(
+    "name, vector", [pytest.param(n, v, id=f"{n} {tuple(round(x, 2) for x in v)}", marks=[] if (n, v) in QUICK else pytest.mark.slow) for n, v in CASES]
+)
 def test_cells_agree_with_the_fuse(name, vector):
     body, motion = fx.BODIES[name](), LinearMotion(vector)
     fused, cells = (swept_volume(body, motion, method=m) for m in ("fuse", "cells"))
@@ -147,6 +148,7 @@ def test_walls_with_better_surfaces_are_the_same_walls():
     assert BRepCheck_Analyzer(prism.Shape()).IsValid()
 
 
+@pytest.mark.slow
 def test_broken_shapes_do_not_crash_python():
     """One version of this result has an edge without a curve on its face. Asking OCCT for it is a memory error."""
     body, vector = fx.torus(), (0.087, -10.059, -1.219)
@@ -173,6 +175,16 @@ def test_a_filled_void_is_noticed():
     assert problem_with(filled, covered, 1e-3) is None  # this is how it slipped through
     assert "too much" in problem_with(filled, covered, 1e-3, candidates)
     assert problem_with(result.wrapped, covered, 1e-3, candidates) is None
+
+
+@pytest.mark.parametrize("name, vector", [("box", (7, 5, 3)), ("tombstone", (10, 0, 0)), ("l_shape", (10, 10, 0))])
+def test_choosing_faces_gives_the_same_as_choosing_cells(name, vector):
+    """For the cases in which OCCT cuts the faces correctly but loses a cell."""
+    body, vector = fx.BODIES[name](), np.array(vector, float)
+    faces, covered = _Pieces.of(split(body, vector)[0].faces, vector, TOLERANCE).outside(), StraightPointTest(body, vector)
+    by_cells, by_faces = (method(faces, covered, TOLERANCE) for method in (covered_volume, covered_boundary))
+    fx.assert_valid_solid(Solid(by_faces))
+    assert volume(by_faces) == pytest.approx(volume(by_cells), rel=1e-9)
 
 
 def test_method_argument():

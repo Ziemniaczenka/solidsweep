@@ -8,14 +8,14 @@ import pytest
 from build123d import *
 from OCP.TopAbs import TopAbs_FACE
 
-from solidsweep import LinearMotion, PathMotion, SweepError, solid_sweep, swept_volume
+from solidsweep import LinearMotion, SweepError, solid_sweep, swept_volume
 from solidsweep.engine.assemble import cancel_pairs, problem_with, self_intersections, solid_from_faces
 from solidsweep.engine.boolean import fuse
 from solidsweep.engine.straight import StraightPointTest
 from solidsweep.geom.measure import volume
 from solidsweep.geom.prepare import prepare
 from solidsweep.geom.topo import unique
-from solidsweep.oracle import SweptOracle, boundary_check, mc_compare
+from solidsweep.oracle import boundary_check
 from solidsweep.oracle.montecarlo import surface_points
 
 TOLERANCE = 1e-4
@@ -33,14 +33,8 @@ def sweep(body, vector) -> Solid:
     return solid
 
 
-def compare(body, vector, solid, n=20_000):
-    """Monte Carlo and boundary check against the definition of the swept volume."""
-    motion = LinearMotion(vector)
-    oracle = SweptOracle(body, motion)
-    found = mc_compare(solid, motion, body, n, TOLERANCE, oracle=oracle)
-    assert found.mismatch < 0.002
-    assert abs(volume(solid.wrapped) - found.volume) < 3 * found.sigma
-    assert boundary_check(solid, motion, body, 2000, oracle=oracle).max() < 10 * TOLERANCE
+def compare(body, vector, solid, points=None):
+    fx.assert_covers(solid, body, LinearMotion(vector), points)
 
 
 # --- T-A1 to T-A4: the volume is known. For convex bodies: V0 + length * area of the shadow along the move
@@ -52,7 +46,7 @@ def test_a1_box(vector):
     compare(fx.box(), vector, solid)
 
 
-@pytest.mark.parametrize("degrees", [0, 90, 37])
+@pytest.mark.parametrize("degrees", [37, *(pytest.param(d, marks=pytest.mark.slow) for d in (0, 90))])
 def test_a2_cylinder(degrees):
     """`degrees` between the move and the cylinder's axis."""
     a, length, r, h = math.radians(degrees), 12, 5, 20
@@ -83,7 +77,8 @@ def test_a4_tombstone_along_its_hole():
     [
         pytest.param("tombstone", (10, 0, 0), id="T-A5"),
         pytest.param("l_shape", (10, 10, 0), id="T-A6"),
-        *(pytest.param(n, (7, 5, 3), id=f"T-A7 {n}") for n in ("filleted_box", "plate_with_holes", "cavity_box", "nurbs_blob", "step_round_trip")),
+        pytest.param("filleted_box", (7, 5, 3), id="T-A7 filleted_box"),
+        *(pytest.param(n, (7, 5, 3), id=f"T-A7 {n}", marks=pytest.mark.slow) for n in ("plate_with_holes", "cavity_box", "nurbs_blob", "step_round_trip")),
     ],
 )
 def test_a5_to_a7(name, vector):
@@ -95,7 +90,7 @@ def test_a5_to_a7(name, vector):
 @pytest.mark.parametrize("name", ["tombstone", "l_shape", "filleted_box", "plate_with_holes", "cavity_box", "nurbs_blob", "step_round_trip"])
 def test_many_points(name):
     body = fx.BODIES[name]()
-    compare(body, (7, 5, 3), sweep(body, (7, 5, 3)), n=200_000)
+    compare(body, (7, 5, 3), sweep(body, (7, 5, 3)), points=200_000)
 
 
 # --- cases beyond the catalogue
@@ -118,16 +113,16 @@ def tapered_and_filleted():
 @pytest.mark.parametrize(
     "make, vector",
     [
-        pytest.param(u_shape, (5, 0, 0), id="wall slides along the floor"),
+        pytest.param(u_shape, (5, 0, 0), id="wall slides along the floor", marks=pytest.mark.slow),
         pytest.param(u_shape, (8, 0, 0), id="exactly as far as the gap"),
-        pytest.param(u_shape, (12, 0, 0), id="into the other leg"),
+        pytest.param(u_shape, (12, 0, 0), id="into the other leg", marks=pytest.mark.slow),
         pytest.param(post_on_a_plate, (6, 0, 0), id="post sideways"),
-        pytest.param(post_on_a_plate, (5, 2.3, 3.1), id="post skew"),
-        pytest.param(tapered_and_filleted, (6, 0, 0), id="silhouette on a border"),
-        pytest.param(fx.filleted_box, (1, 2, -5), id="prisms OCCT builds inside out"),
-        pytest.param(fx.torus, (10, 0, 0), id="torus: silhouettes that cross"),
-        pytest.param(fx.cavity_box, (3, 2, 1), id="cavity survives"),
-        pytest.param(fx.circle_to_square, (10, 10, 0), id="flat walls OCCT builds the wrong way round"),
+        pytest.param(post_on_a_plate, (5, 2.3, 3.1), id="post skew", marks=pytest.mark.slow),
+        pytest.param(tapered_and_filleted, (6, 0, 0), id="silhouette on a border", marks=pytest.mark.slow),
+        pytest.param(fx.filleted_box, (1, 2, -5), id="prisms OCCT builds inside out", marks=pytest.mark.slow),
+        pytest.param(fx.torus, (10, 0, 0), id="torus: silhouettes that cross", marks=pytest.mark.slow),
+        pytest.param(fx.cavity_box, (3, 2, 1), id="cavity survives", marks=pytest.mark.slow),
+        pytest.param(fx.circle_to_square, (10, 10, 0), id="flat walls OCCT builds the wrong way round", marks=pytest.mark.slow),
     ],
 )
 def test_difficult(make, vector):
@@ -137,7 +132,7 @@ def test_difficult(make, vector):
     compare(body, vector, result.solid)
 
 
-@pytest.mark.parametrize("vector", [(-2.091, -7.424, -0.56), (1.545, 2.871, -0.792), (0.087, -10.059, -1.219), (3, 4, 0.01), (0, 5, 1e-3)])
+@pytest.mark.parametrize("vector", [(-2.091, -7.424, -0.56), (0, 5, 1e-3), *(pytest.param(v, marks=pytest.mark.slow) for v in [(1.545, 2.871, -0.792), (0.087, -10.059, -1.219), (3, 4, 0.01)])])
 def test_sphere_with_a_silhouette_close_to_its_pole(vector):
     """There the silhouette's angle u turns by 180 degrees within a fraction of a millimetre."""
     solid = swept_volume(fx.sphere(), LinearMotion(vector)).solid
@@ -148,7 +143,13 @@ def test_sphere_with_a_silhouette_close_to_its_pole(vector):
     assert abs(np.linalg.norm(points - along[:, None] * vector, axis=1) - 5).max() < 1e-6
 
 
-@pytest.mark.parametrize("name, tiny", [*((n, t) for n in ("sphere", "cylinder") for t in (1e-1, 1e-3, 1e-5, 1e-12)), ("filleted_box", 1e-3), ("filleted_box", 1e-12)])
+@pytest.mark.parametrize(
+    "name, tiny",
+    [
+        *(("sphere", 1e-3), ("cylinder", 1e-12)),
+        *(pytest.param(n, t, marks=pytest.mark.slow) for n, t in [("sphere", 1e-1), ("sphere", 1e-5), ("sphere", 1e-12), ("cylinder", 1e-1), ("cylinder", 1e-3), ("cylinder", 1e-5), ("filleted_box", 1e-3), ("filleted_box", 1e-12)]),
+    ],
+)
 def test_almost_along_an_axis(name, tiny):
     """Rounding makes (0, 5, 1e-12) of (0, 5, 0). Silhouettes then run almost along edges and through poles."""
     body, motion = fx.BODIES[name](), LinearMotion((tiny, 5, -0.3 * tiny))
@@ -158,6 +159,26 @@ def test_almost_along_an_axis(name, tiny):
     assert boundary_check(solid, motion, body, 1000).max() < TOLERANCE
 
 
+@pytest.mark.parametrize("vector, method", [((0.1, 5, -0.03), "fuse"), *(pytest.param(*c, marks=pytest.mark.slow) for c in [((0.1, 5, -0.03), "cells"), ((0.2, 5, -0.07), "fuse"), ((0.2, 5, -0.07), "cells")])])
+def test_about_one_degree_off_an_axis(vector, method):
+    """On curved paths this happens in almost every sweep of a filleted part. See test_silhouettes_never_run_back()"""
+    solid = fx.assert_valid_solid(swept_volume(fx.filleted_box(), LinearMotion(vector), method=method).solid)
+    compare(fx.filleted_box(), vector, solid)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "make, vector",
+    [
+        pytest.param(post_on_a_plate, (-3.89e-05, -7.81e-05, 5), id="a face with endless parameters: OCCT counted for hours"),
+        pytest.param(tapered_and_filleted, (0.0087076, -4.9999924, 0.0005759), id="OCCT's check crashed"),
+    ],
+)
+def test_almost_parallel_moves_that_took_python_down(make, vector):
+    compare(make(), vector, sweep(make(), vector))
+
+
+@pytest.mark.slow
 @pytest.mark.xfail(raises=SweepError, strict=True, reason="two silhouettes almost cross right on an edge")
 def test_ring_moved_almost_in_its_plane():
     swept_volume(fx.torus(), LinearMotion((0.001, 5, -0.0003)))
@@ -175,14 +196,11 @@ def test_cavity_survives():
     assert volume(solid.wrapped) == pytest.approx(outside - 7 * 8 * 9, rel=1e-9)
 
 
-@pytest.mark.parametrize("vector", [(0, 20, 0), (0, 10, 5), (3, -8, 6), (0.626, -1.73, -1.367), (13.147, 0, 0)])
+@pytest.mark.parametrize("vector", [(0, 20, 0), *(pytest.param(v, marks=pytest.mark.slow) for v in [(0, 10, 5), (3, -8, 6), (0.626, -1.73, -1.367), (13.147, 0, 0)])])
 def test_real_part(vector):
     body = fx.ffc_guide()
     solid = fx.assert_valid_solid(swept_volume(body, LinearMotion(vector)).solid)
-    motion = LinearMotion(vector)
-    oracle = SweptOracle(body, motion)
-    assert mc_compare(solid, motion, body, oracle=oracle).mismatch < 0.002
-    assert boundary_check(solid, motion, body, 1000, oracle=oracle).max() < 10 * TOLERANCE
+    compare(body, vector, solid)
 
 
 # --- the checks themselves must notice mistakes
@@ -250,23 +268,8 @@ def test_clean_false_keeps_the_cuts():
         (lambda: solid_sweep(Box(1, 1, 1), (0, 0, 0)), ValueError, "no length"),
         (lambda: solid_sweep(Box(1, 1, 1).faces()[0], (1, 0, 0)), ValueError, "no solid"),
         (lambda: solid_sweep(Box(1, 1, 1), (1, 0, 0), tolerance=0), ValueError, "tolerance"),
-        (lambda: solid_sweep(Box(1, 1, 1), fx.quarter_arc()), NotImplementedError, "only straight"),
     ],
 )
 def test_clear_errors(call, error, message):
     with pytest.raises(error, match=message):
         call()
-
-
-# --- T-F10 and T-F11, for later: on curved paths the envelope can fold. At first that should give a clear error
-@pytest.mark.xfail(raises=NotImplementedError, strict=True, reason="curved paths aren't there yet")
-@pytest.mark.parametrize(
-    "make, path",
-    [
-        pytest.param(lambda: Sphere(10).solid(), fx.tight_arc, id="T-F10 sphere r 10 on an arc R 8"),
-        pytest.param(fx.crowned_block, fx.spline_through_r50, id="T-F11 face r 50 on a spline through R 50"),
-    ],
-)
-def test_fold_is_reported(make, path):
-    with pytest.raises(SweepError, match="fold"):
-        swept_volume(make(), PathMotion(path()))

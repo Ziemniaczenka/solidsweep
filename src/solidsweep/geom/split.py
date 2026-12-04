@@ -1,5 +1,7 @@
 """Cut the faces of a body along traced curves. Nothing is intersected, and the pieces keep sharing their edges."""
 
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -39,6 +41,8 @@ class SplitBody:
     parents: list[TopoDS_Face]
     pieces: list[list[TopoDS_Face]]  # per parent
     curves: list[list[TracedCurve]] = field(default_factory=list)  # per parent
+    edges: ShapeMap = field(default_factory=ShapeMap)  # of the parents
+    marks: list[list[float]] = field(default_factory=list)  # per edge: the parameters of its vertices now
 
     @property
     def faces(self) -> list[TopoDS_Face]:
@@ -54,8 +58,13 @@ def split_body(shape: TopoDS_Shape, function: Field, tolerance: float = 1e-7, ne
     return split_faces(faces, [trace(FaceGeometry(f), function, tolerance, negligible) for f in faces])
 
 
-def split_faces(faces: list[TopoDS_Face], curves: list[list[TracedCurve]]) -> SplitBody:
-    """Cut faces along the curves traced on them."""
+def split_faces(faces: list[TopoDS_Face], curves: list[list[TracedCurve]], nodes_on_edges: Iterable[CurveEnd] = (), accuracy: float = 1e-6, snap: float = SNAP) -> SplitBody:
+    """Cut faces along the curves traced on them.
+
+    nodes_on_edges: more places where edges get a vertex
+    accuracy: how much the area of a face may change (relative)
+    snap: curve ends closer than this (mm) to each other, or to a vertex, meet there
+    """
     edges = ShapeMap(e for f in faces for e in explore(f, TopAbs_EDGE))
     ends = [[] for _ in edges.shapes]
     for on_face in curves:
@@ -63,7 +72,9 @@ def split_faces(faces: list[TopoDS_Face], curves: list[list[TracedCurve]]) -> Sp
             for end in (curve.start, curve.end):
                 if end is not None and end.edge is not None:
                     ends[edges.find(end.edge)].append(end)
-    cuts = [_cut_edge(TopoDS.Edge(e), mine) for e, mine in zip(edges.shapes, ends)]
+    for end in nodes_on_edges:
+        ends[edges.find(end.edge)].append(end)
+    cuts = [_cut_edge(TopoDS.Edge(e), mine, snap) for e, mine in zip(edges.shapes, ends)]
     parts = [_parts(TopoDS.Edge(e), c) if len(c) > 2 else None for e, c in zip(edges.shapes, cuts)]
 
     def vertex_of(end: CurveEnd, nodes: list) -> TopoDS_Vertex:
@@ -85,11 +96,11 @@ def split_faces(faces: list[TopoDS_Face], curves: list[list[TracedCurve]]) -> Sp
             pieces.append([face])
             continue
         loose = [p.Oriented(e.Orientation()) for e, new in zip(border, changed) for p in (new or [e])]
-        pieces.append(_rebuild(face, loose, inner))
-    return SplitBody(faces, pieces, curves)
+        pieces.append(_rebuild(face, loose, inner, accuracy))
+    return SplitBody(faces, pieces, curves, edges, [[c.parameter for c in mine] for mine in cuts])
 
 
-def _cut_edge(edge: TopoDS_Edge, ends: list[CurveEnd]) -> list[_Cut]:
+def _cut_edge(edge: TopoDS_Edge, ends: list[CurveEnd], snap: float) -> list[_Cut]:
     """Where the edge is cut, from its first to its last parameter, ends included."""
     edge = TopoDS.Edge(edge.Oriented(TopAbs_FORWARD))
     first, last = BRep_Tool.Range_s(edge)
@@ -105,11 +116,11 @@ def _cut_edge(edge: TopoDS_Edge, ends: list[CurveEnd]) -> list[_Cut]:
     at_ends = [_position(c.vertex) for c in result]
     groups: list[list[CurveEnd]] = []
     for end in sorted(ends, key=lambda e: e.parameter):
-        close = [np.linalg.norm(end.point - p) < SNAP for p in at_ends]
+        close = [np.linalg.norm(end.point - p) < snap for p in at_ends]
         if any(close):
             k = close.index(True) if sum(close) == 1 else int(end.parameter - first > last - end.parameter)
             _grow(result[k].vertex, np.linalg.norm(end.point - at_ends[k]))
-        elif groups and np.linalg.norm(groups[-1][-1].point - end.point) < SNAP:
+        elif groups and np.linalg.norm(groups[-1][-1].point - end.point) < snap:
             groups[-1].append(end)
         else:
             groups.append([end])
@@ -149,7 +160,7 @@ def _inner_edge(curve: TracedCurve, face: TopoDS_Face, start: TopoDS_Vertex | No
     return edge
 
 
-def _rebuild(face: TopoDS_Face, border: list[TopoDS_Edge], inner: list[TopoDS_Edge]) -> list[TopoDS_Face]:
+def _rebuild(face: TopoDS_Face, border: list[TopoDS_Edge], inner: list[TopoDS_Edge], accuracy: float) -> list[TopoDS_Face]:
     """Faces from loose edges that lie on the surface of `face`."""
     loose = oc.List_TopoDS_Shape()
     for e in border:
@@ -163,7 +174,9 @@ def _rebuild(face: TopoDS_Face, border: list[TopoDS_Edge], inner: list[TopoDS_Ed
     builder.Perform()
     pieces = [TopoDS.Face(a.Oriented(face.Orientation())) for a in builder.Areas()]
     before, after = area(face), sum(area(p) for p in pieces)
-    if not pieces or abs(after - before) > 1e-6 * before + 1e-7:
+    off = abs(after - before)
+    # OCCT's areas can be 0.0005 % off, so look at the edges before giving up
+    if not pieces or off > accuracy * before + 1e-7 and (off > 1e-4 * before or not _complete(pieces, border, inner)):
         raise SplitError(f"a face fell apart while cutting it (area {before:.6g} -> {after:.6g})")
     return pieces
 
@@ -186,3 +199,10 @@ def _position(vertex: TopoDS_Vertex) -> np.ndarray:
 
 def _as(vertex: TopoDS_Vertex, orientation) -> TopoDS_Vertex:
     return TopoDS.Vertex(vertex.Oriented(orientation))
+
+
+def _complete(pieces: list[TopoDS_Face], border: list[TopoDS_Edge], inner: list[TopoDS_Edge]) -> bool:
+    """Does every edge of the border belong to one piece, and every cut to two?"""
+    edges = ShapeMap()
+    uses = Counter(edges.add(e) for piece in pieces for e in unique(piece, TopAbs_EDGE))
+    return all(uses[edges.add(e)] == count for group, count in ((border, 1), (inner, 2)) for e in group)

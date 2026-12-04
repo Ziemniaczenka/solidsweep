@@ -1,24 +1,26 @@
 """Faces -> one checked solid: cancel shared walls, build shells, unify, validate."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Protocol
 
 import numpy as np
 from build123d import Solid
 from OCP.BRep import BRep_Builder, BRep_Tool
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Check
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
+from ..debug import Dump
 from ..geom.measure import area, volume
 from ..geom.repair import largest_gap, repair_curves
 from ..geom.sampling import FaceGeometry, interior_points
+from ..geom.split import SplitError
 from ..geom.topo import ShapeMap, explore, shell, unique
 from ..oracle.field import BodyField
-from .result import SweepError
+from .boolean import faults
+from .result import OCCT_ERRORS, SweepError, SweepReport, SweepResult
 
 
 def cancel_pairs(faces: Iterable[TopoDS_Face]) -> list[TopoDS_Face]:
@@ -79,16 +81,19 @@ def connected(faces: list[TopoDS_Face]) -> list[list[TopoDS_Face]]:
 def unify(shape: TopoDS_Shape, keep: Iterable[TopoDS_Shape] = ()) -> TopoDS_Shape:
     """Join faces and edges that lie on the same surface or curve. Faces aren't joined across the edges in `keep`.
 
-    Returns the shape itself if joining makes it less accurate. OCCT fits new curves on the surface to joined edges, and
+    Returns the shape itself if joining fails or makes it less accurate. OCCT fits new curves on the surface to joined edges, and
     on spheres they can be 0.02 mm off. Most of them can be repaired.
     """
     copy = BRepBuilderAPI_Copy(shape, True, False)  # it changes its input, even when it fails
     operation = ShapeUpgrade_UnifySameDomain(copy.Shape(), True, True, False)
     for edge in keep:
         operation.KeepShape(copy.ModifiedShape(edge))
-    operation.Build()
-    joined = operation.Shape()
-    repair_curves(joined)
+    try:
+        operation.Build()
+        joined = operation.Shape()
+        repair_curves(joined)
+    except OCCT_ERRORS:
+        return shape
     good = BRepCheck_Analyzer(joined).IsValid() and largest_gap(joined) <= max(1e-6, 2 * largest_gap(shape))
     return joined if good else shape
 
@@ -98,6 +103,40 @@ class Covered(Protocol):
 
     def __call__(self, points: np.ndarray) -> np.ndarray: ...  # fast, but a few points in 10,000 can be wrong
     def surely(self, points: np.ndarray) -> np.ndarray: ...  # slow, by other means
+
+
+def first_correct(
+    ways: Iterable[Iterator[TopoDS_Shape]], covered: Covered, margin: float, candidates: Iterable[TopoDS_Face], clean: bool, report: SweepReport, dump: Dump
+) -> SweepResult:
+    """Try the shapes that the ways propose, one after the other, until one passes all checks. See problem_with()"""
+    reasons = []
+    for way in ways:
+        while True:
+            try:
+                shape = next(way, None)
+            except (SweepError, SplitError, *OCCT_ERRORS) as problem:
+                reasons.append(str(problem) if isinstance(problem, (SweepError, SplitError)) else f"OCCT: {type(problem).__name__} {problem}")
+                break
+            if shape is None:
+                break
+            if not BRepCheck_Analyzer(shape).IsValid():  # OCCT can crash on broken shapes: don't do anything with them
+                reasons.append("BRepCheck: not valid")
+                dump("rejected", shape)
+                continue
+            for tidy in (unify, lambda x: x) if clean else (lambda x: x,):
+                with report.timed("unify"):
+                    result = tidy(shape)
+                if tidy is unify and result is shape:
+                    continue  # nothing joined
+                with report.timed("validate"):
+                    problem = problem_with(result, covered, margin, candidates)
+                if problem is None:
+                    dump("result", result)
+                    return SweepResult(Solid(next(explore(result, TopAbs_SOLID))), report)
+                reasons.append(problem)
+                dump("rejected", result)
+    tried = "\n  ".join(dict.fromkeys(reasons))
+    raise SweepError(f"no correct solid found. A slightly different move may work. Tried:\n  {tried}")
 
 
 def problem_with(shape: TopoDS_Shape, covered: Covered, margin: float, candidates: Iterable[TopoDS_Face] = ()) -> str | None:
@@ -124,11 +163,11 @@ def problem_with(shape: TopoDS_Shape, covered: Covered, margin: float, candidate
 
 def self_intersections(shape: TopoDS_Shape) -> str | None:
     """Faults BRepCheck can't see: faces that cross or lie on each other, and edges that are too small."""
-    check = BRepAlgoAPI_Check(shape, True, True)
-    if check.IsValid():
-        return None
-    kinds = [str(r.GetCheckStatus()).rsplit(".", 1)[-1].split(":")[0].replace("BOPAlgo_", "") for r in check.Result()]
-    return ", ".join(f"{kinds.count(k)} x {k}" for k in dict.fromkeys(kinds)) or "not valid"
+    try:
+        kinds = faults(shape)
+    except SweepError as problem:
+        return str(problem)
+    return ", ".join(f"{kinds.count(k)} x {k}" for k in dict.fromkeys(kinds)) or None
 
 
 def _wrong_points(solid: TopoDS_Solid, covered: Covered, margin: float, candidates: Iterable[TopoDS_Face]) -> str | None:

@@ -1,4 +1,5 @@
-"""Booleans with a time limit. OCCT's Booleans sometimes never return, so they run in a process of their own."""
+"""Booleans and checks with a time limit. OCCT sometimes never returns from them, or crashes, so they run in a process of
+their own."""
 
 import atexit
 import shutil
@@ -9,13 +10,13 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from OCP.BinTools import BinTools
-from OCP.TopAbs import TopAbs_SOLID
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
-from ..geom.topo import compound, explore
+from ..geom.topo import compound, explore, unique
 from .result import SweepError
 
-TIME_LIMIT = 60.0  # seconds for one Boolean
+TIME_LIMIT = 60.0  # seconds for one Boolean or check
 
 
 class _Worker:
@@ -25,7 +26,14 @@ class _Worker:
         self._process: subprocess.Popen | None = None
         self._folder: Path | None = None
 
-    def run(self, operation: str, shapes: Iterable[TopoDS_Shape], fuzzy: float, limit: float) -> TopoDS_Shape:
+    def shape(self, operation: str, shapes: Iterable[TopoDS_Shape], fuzzy: float, limit: float) -> TopoDS_Shape:
+        self.ask(operation, shapes, fuzzy, limit)
+        result = TopoDS_Shape()
+        BinTools.Read_s(result, str(self._folder / "out.bin"))
+        return result
+
+    def ask(self, operation: str, shapes: Iterable[TopoDS_Shape], fuzzy: float, limit: float) -> str:
+        """The answer in words. A shape is in the file out.bin then."""
         self._start()
         source, target = self._folder / "in.bin", self._folder / "out.bin"
         BinTools.Write_s(compound(shapes), str(source))  # one file, so shared faces stay shared
@@ -41,13 +49,11 @@ class _Worker:
             raise
         if not line:
             self.stop()
-            raise SweepError(f"a Boolean took longer than {limit:g} s or crashed, and was stopped")
+            raise SweepError(f"a Boolean{' check' * (operation == 'check')} took longer than {limit:g} s or crashed, and was stopped")
         answer = line.removeprefix("answer:").strip()
-        if answer != "ok":
+        if answer.split(" ")[0] != "ok":
             raise SweepError(answer)
-        result = TopoDS_Shape()
-        BinTools.Read_s(result, str(target))
-        return result
+        return answer.removeprefix("ok").strip()
 
     def _start(self) -> None:
         if self._process is not None and self._process.poll() is None:
@@ -88,9 +94,19 @@ def fuse(solids: list[TopoDS_Shape], fuzzy: float, limit: float | None = None) -
 
     Never with the glue option: these solids overlap, and then it gives a wrong result that OCCT still calls valid.
     """
-    return _worker.run("fuse", solids, fuzzy, TIME_LIMIT if limit is None else limit)
+    return _worker.shape("fuse", solids, fuzzy, TIME_LIMIT if limit is None else limit)
 
 
 def cells(faces: list[TopoDS_Face], fuzzy: float, limit: float | None = None) -> list[TopoDS_Solid]:
     """The cells that faces divide space into. Neighbours share the faces between them."""
-    return list(explore(_worker.run("cells", faces, fuzzy, TIME_LIMIT if limit is None else limit), TopAbs_SOLID))
+    return list(explore(_worker.shape("cells", faces, fuzzy, TIME_LIMIT if limit is None else limit), TopAbs_SOLID))
+
+
+def split(faces: list[TopoDS_Face], fuzzy: float, limit: float | None = None) -> list[TopoDS_Face]:
+    """The faces, cut wherever they meet. They share their edges then, and faces that lie on each other become one."""
+    return unique(_worker.shape("split", faces, fuzzy, TIME_LIMIT if limit is None else limit), TopAbs_FACE)
+
+
+def faults(shape: TopoDS_Shape, limit: float | None = None) -> list[str]:
+    """What BRepAlgoAPI_Check finds: faces that cross or lie on each other, and edges that are too small."""
+    return _worker.ask("check", [shape], 0.0, TIME_LIMIT if limit is None else limit).split()

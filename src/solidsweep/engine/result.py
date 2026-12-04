@@ -1,10 +1,16 @@
 """What the engine returns."""
 
+import sys
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from time import perf_counter
 
 from build123d import Solid
+
+# what OCCT raises. In C++ they all are a Standard_Failure, but not in Python
+OCCT_ERRORS = tuple(
+    {c for name, module in list(sys.modules.items()) if name.startswith("OCP") for c in vars(module).values() if isinstance(c, type) and issubclass(c, Exception)}
+)
 
 
 class SweepError(RuntimeError):

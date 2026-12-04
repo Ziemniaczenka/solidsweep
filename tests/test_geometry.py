@@ -47,6 +47,16 @@ def test_normals_point_outwards(name):
         assert (field.classify(points - step * normals) == -1).all()
 
 
+@pytest.mark.parametrize("direction", [(0.1, 5, -0.03), (0.05, 5, -0.01), (0.15, 5, -0.04)])
+def test_silhouettes_never_run_back(direction):
+    """About 1 degree off an axis, they pass the poles of the rounded corners so closely that their samples once came in the
+    wrong order. The curve then ran 0.04 mm back and forth, and nothing could be built from it."""
+    for _, curve in curves_on(fx.filleted_box(), direction):
+        p = np.array([[q.X(), q.Y(), q.Z()] for q in map(curve.curve.Value, np.linspace(curve.first, curve.last, 2001))])
+        step = np.diff(p, axis=0)
+        assert (step[1:] * step[:-1]).sum(axis=1).min() > 0
+
+
 @pytest.mark.parametrize("direction", DIRECTIONS)
 def test_silhouette_of_a_sphere_is_a_great_circle(direction):
     length = 0.0
@@ -85,7 +95,7 @@ def bumpy_face():
     return BRepBuilderAPI_MakeFace(surface, 1e-7).Face()
 
 
-@pytest.mark.parametrize("direction", [(1, 0, 0), (1, 0, 1), (2, 1, 1.5), (0.3, 1, 0.2)])
+@pytest.mark.parametrize("direction", [(1, 0, 0), *(pytest.param(d, marks=pytest.mark.slow) for d in [(1, 0, 1), (2, 1, 1.5), (0.3, 1, 0.2)])])
 def test_bumpy_face_is_cut_into_as_many_pieces_as_a_dense_plot_shows(direction):
     face = bumpy_face()
     x, y = np.meshgrid(np.linspace(0, 14, 1500), np.linspace(0, 12, 1300), indexing="ij")
@@ -99,7 +109,7 @@ def test_bumpy_face_is_cut_into_as_many_pieces_as_a_dense_plot_shows(direction):
     assert sum(map(area, pieces)) == pytest.approx(area(face), rel=1e-6)
 
 
-@pytest.mark.parametrize("direction", DIRECTIONS)
+@pytest.mark.parametrize("direction", [d if d in ((1, 0, 0), (7, 5, 3)) else pytest.param(d, marks=pytest.mark.slow) for d in DIRECTIONS])
 @pytest.mark.parametrize("name", fx.BODIES)
 def test_split_bodies_stay_closed(name, direction):
     body = prepare(fx.BODIES[name]())
@@ -172,6 +182,7 @@ def torus_shadow_volume(vector, n=1500):
     return total * h * h
 
 
+@pytest.mark.slow
 def test_volume_of_a_swept_torus():
     """OCCT's adaptive integration is 1 % off here."""
     solid = swept_volume(fx.torus(), LinearMotion((10.648, 12.382, 0.553))).solid

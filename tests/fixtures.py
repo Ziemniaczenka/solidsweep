@@ -10,8 +10,15 @@ from build123d import *
 from OCP.BRep import BRep_Tool
 from OCP.BRepCheck import BRepCheck_Analyzer
 
-from solidsweep.geom.topo import explore
 from OCP.TopAbs import TopAbs_SHELL
+
+from solidsweep.geom.measure import volume
+from solidsweep.geom.topo import explore
+from solidsweep.motion import Motion
+from solidsweep.oracle import SweptOracle, boundary_check, mc_compare
+
+TOLERANCE = 1e-4  # mm, what swept_volume() uses by default
+POINTS, ON_SURFACE = 1000, 200  # per comparison with the oracle. pytest --slow sets more, see conftest.py
 
 
 def assert_valid_solid(shape) -> Solid:
@@ -24,6 +31,15 @@ def assert_valid_solid(shape) -> Solid:
         assert BRep_Tool.IsClosed_s(shell), "open shell"
     assert solid.volume > 0, f"volume {solid.volume}"
     return solid
+
+
+def assert_covers(solid: Solid, body: Solid, motion: Motion, points: int | None = None) -> None:
+    """Compare with the definition of the swept volume, at random points and on the solid's surface."""
+    oracle = SweptOracle(body, motion)
+    found = mc_compare(solid, motion, body, points or POINTS, TOLERANCE, oracle=oracle)
+    assert len(found.missed) == len(found.too_much) == 0
+    assert abs(volume(solid.wrapped) - found.volume) < 3 * found.sigma
+    assert boundary_check(solid, motion, body, ON_SURFACE, oracle=oracle).max() < 2 * TOLERANCE
 
 
 # --- bodies

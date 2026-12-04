@@ -1,4 +1,4 @@
-"""solid_sweep(): the function to use in parts. Straight moves only for now."""
+"""solid_sweep(): the function to use in parts. Moves without rotation for now."""
 
 from build123d import Edge, Part, Solid, VectorLike, Wire
 from OCP.BRepCheck import BRepCheck_Analyzer
@@ -10,16 +10,18 @@ from .motion import LinearMotion, PathMotion
 
 
 def solid_sweep(body: Solid | Part, path: VectorLike | Edge | Wire, *, tolerance: float = 1e-4, clean: bool = True) -> Part:
-    """Everything `body` covers while it moves straight along `path`.
+    """Everything `body` covers while it moves along `path`, without turning.
 
         pocket = block - solid_sweep(plug, (0, 20, 0))
+        track = block - solid_sweep(pin, CenterArc((0, 0, 0), 30, 0, 90))
 
     The result is checked before you get it. If no correct solid is found, this raises SweepError. `body` itself
     isn't changed. Inside a BuildPart the result isn't added by itself: use add().
 
     Args:
         body: one or more solids. Several are swept one by one and joined
-        path: a vector, or a straight Edge or Wire. Only its direction and length count, the body starts where it is
+        path: a vector, or an Edge or Wire: straight, or in one plane. Only its shape counts, not where it is: the body
+            starts where it is and moves the way the path goes from its start. Corners are allowed
         tolerance: mm
         clean: join faces that were only cut on the way
     """

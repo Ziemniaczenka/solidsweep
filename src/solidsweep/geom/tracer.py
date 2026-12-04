@@ -65,15 +65,16 @@ class TracedCurve:
         return self.start is None
 
 
-def trace(geometry: FaceGeometry, field: Field, tolerance: float = 1e-7, negligible: float = 0.0) -> list[TracedCurve]:
+def trace(geometry: FaceGeometry, field: Field, tolerance: float = 1e-7, negligible: float = 0.0, beside: float = 1e-4) -> list[TracedCurve]:
     """All curves with field = 0 on a face. Borders of the face on which the field is 0 don't count.
 
+    beside: a curve that is closer to a border than this, as a fraction of the face's size in u and v, is the border
     negligible: leave out curves that run beside the border all the way, if the strip between them hardly matters. For a
     silhouette, taking the strip for a part of the other side moves the swept boundary by the distance between the strip
     and the wall that the silhouette draws. Such strips make edges and faces too small for OCCT, and the
     curves can be next to impossible to fit.
     """
-    return _Tracer(geometry, field, tolerance, negligible).run()
+    return _Tracer(geometry, field, tolerance, negligible, beside).run()
 
 
 def cut_at_folds(geometry: FaceGeometry, curves: list[TracedCurve], direction: np.ndarray) -> list[TracedCurve]:
@@ -139,8 +140,8 @@ def _cut_curve(curve: TracedCurve, at: list[float]) -> list[TracedCurve]:
 
 
 class _Tracer:
-    def __init__(self, geometry: FaceGeometry, field: Field, tolerance: float, negligible: float = 0.0):
-        self.g, self.field, self.tolerance, self.negligible = geometry, field, tolerance, negligible
+    def __init__(self, geometry: FaceGeometry, field: Field, tolerance: float, negligible: float, beside: float):
+        self.g, self.field, self.tolerance, self.negligible, self.beside = geometry, field, tolerance, negligible, beside
 
     def f(self, ab: np.ndarray) -> np.ndarray:
         return self.field(*self.g.evaluate(self.g.to_uv(ab)))
@@ -439,7 +440,7 @@ class _Tracer:
         along = lambda x: np.stack([np.interp(x, np.arange(len(chain)), chain[:, i]) for i in (0, 1)], axis=1)
         step = min(0.05, (len(chain) - 1) / 100)
         tangent = along(at + step) - along(at - step)
-        side = 1e-4 * np.stack([-tangent[:, 1], tangent[:, 0]], axis=1) / np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-300)
+        side = self.beside * np.stack([-tangent[:, 1], tangent[:, 0]], axis=1) / np.maximum(np.linalg.norm(tangent, axis=1, keepdims=True), 1e-300)
         ab = self._onto(along(at))
         left, right = (self.g.inside(self.g.to_uv(ab + x)) for x in (side, -side))
         inside, outside = int((left & right).sum()), int((~left & ~right).sum())
@@ -518,6 +519,9 @@ class _Tracer:
             if not good.any():
                 break
             ab = np.insert(ab, np.flatnonzero(bad)[good] + 1, new[good], axis=0)
+        steps = np.diff(points, axis=0)
+        if ((steps[1:] * steps[:-1]).sum(axis=1) <= 0).any():  # every sample can be right, but in the wrong order
+            raise TraceError("a silhouette curve runs back over itself")
         error = float(errors.max())
         if error > 1e-5:
             raise TraceError(f"a silhouette curve can't be fitted (error {error:.2g})")
@@ -613,21 +617,36 @@ class _Known:
         self.tracer, self.ab, self.points = tracer, chain, tracer.points(chain)
 
     def between(self, a: np.ndarray, b: np.ndarray) -> np.ndarray:
-        """For pairs of points on the curve: (a, b) of a point about halfway between them, or nan."""
-        along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(self.points, axis=0), axis=1))])
-        start, end = self._length_at(a, along), self._length_at(b, along)
-        closed = np.linalg.norm(self.points[0] - self.points[-1]) < 1e-9
-        end = np.where(closed & (end < start), along[-1], end)
-        want = (start + end) / 2
-        k = np.clip(np.searchsorted(along, want) - 1, 0, len(along) - 2)
-        new = self.tracer._across(self.ab[k], self.ab[k + 1], (want - along[k]) / np.maximum(along[k + 1] - along[k], 1e-300))
+        """For pairs of points on the curve: (a, b) of a point about halfway between them, or nan.
+
+        The point must really lie between them. Where the curve bends sharply in (u, v), as it does close to the pole
+        of a sphere, halfway along the line between two known points can be far from halfway along the curve. So the
+        known points get closer until one of them is in the middle part.
+        """
+        result = np.full((len(a), 2), np.nan)
+        todo = np.arange(len(a))
+        for _ in range(12):
+            along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(self.points, axis=0), axis=1))])
+            start, end = self._length_at(a[todo], along), self._length_at(b[todo], along)
+            closed = np.linalg.norm(self.points[0] - self.points[-1]) < 1e-9
+            end = np.where(closed & (end < start), along[-1], end)
+            want, room = (start + end) / 2, end - start
+            k = np.clip(np.searchsorted(along, want) - 1, 0, len(along) - 2)
+            k = np.where(abs(along[k] - want) < abs(along[k + 1] - want), k, k + 1)
+            good = abs(along[k] - want) < 0.25 * room
+            result[todo[good]] = self.ab[k[good]]
+            todo, want = todo[~good & (room > 2e-8)], want[~good & (room > 2e-8)]
+            if not len(todo) or not self._add(np.unique(np.clip(np.searchsorted(along, want) - 1, 0, len(along) - 2))):
+                break
+        return result
+
+    def _add(self, k: np.ndarray) -> bool:
+        """New known points between the points k and k + 1."""
+        new = self.tracer._across(self.ab[k], self.ab[k + 1], np.full(len(k), 0.5))
         points = self.tracer.points(new)
-        good = ~np.isnan(new[:, 0]) & (np.minimum(np.linalg.norm(points - a, axis=1), np.linalg.norm(points - b, axis=1)) > 1e-8)
-        for k in np.flatnonzero(good)[np.argsort(-want[good])]:
-            at = int(np.searchsorted(along, want[k]))
-            self.ab, self.points = np.insert(self.ab, at, new[k], axis=0), np.insert(self.points, at, points[k], axis=0)
-        new[~good] = np.nan
-        return new
+        good = ~np.isnan(new[:, 0]) & (np.minimum(np.linalg.norm(points - self.points[k], axis=1), np.linalg.norm(points - self.points[k + 1], axis=1)) > 1e-9)
+        self.ab, self.points = np.insert(self.ab, k[good] + 1, new[good], axis=0), np.insert(self.points, k[good] + 1, points[good], axis=0)
+        return bool(good.any())
 
     def _length_at(self, p: np.ndarray, along: np.ndarray) -> np.ndarray:
         a, d = self.points[:-1], np.diff(self.points, axis=0)

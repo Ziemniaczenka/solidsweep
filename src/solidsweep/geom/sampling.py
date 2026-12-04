@@ -3,13 +3,15 @@
 from dataclasses import dataclass
 
 import numpy as np
-from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAdaptor import BRepAdaptor_Curve2d, BRepAdaptor_Surface
 from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_BSplineSurface, GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus
-from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Vec
+from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Vec, gp_Vec2d
 from OCP.IntTools import IntTools_FClass2d
-from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
-from OCP.TopoDS import TopoDS_Face
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_IN, TopAbs_REVERSED
+from OCP.TopoDS import TopoDS, TopoDS_Face
+
+from .topo import explore
 
 _xyz = lambda p: (p.X(), p.Y(), p.Z())
 
@@ -148,6 +150,8 @@ class FaceSampler:
 def interior_points(geometry: FaceGeometry, want: int = 12) -> np.ndarray:
     """At least one (u, v) well inside the face, if it can be found. Finer grids only for faces that are hard to hit."""
     found = np.empty((0, 2))
+    if abs(np.concatenate([geometry.low, geometry.size])).max() > 1e7:  # broken, and OCCT would count angles down to 0 for hours
+        return found
     for n in (5, 11, 23, 47, 95):
         a, b = np.meshgrid((np.arange(n) + 0.5) / n, (np.arange(n) + 0.5) / n, indexing="ij")
         uv = geometry.to_uv(np.stack([a, b], axis=-1).reshape(-1, 2))
@@ -155,3 +159,22 @@ def interior_points(geometry: FaceGeometry, want: int = 12) -> np.ndarray:
         if len(found) >= want:
             break
     return found[:: max(1, len(found) // 40)]
+
+
+def points_in_sliver(geometry: FaceGeometry) -> np.ndarray:
+    """(u, v) inside a face that is too thin for interior_points(): a few steps inwards from its borders."""
+    forward, found = TopoDS.Face(geometry.face.Oriented(TopAbs_FORWARD)), []
+    for e in explore(forward, TopAbs_EDGE):
+        curve = BRepAdaptor_Curve2d(TopoDS.Edge(e), forward)
+        a, b = curve.FirstParameter(), curve.LastParameter()
+        for share in (0.5, 0.31, 0.73):
+            p, d = gp_Pnt2d(), gp_Vec2d()
+            curve.D1(a + share * (b - a), p, d)
+            at, across = geometry.to_ab(np.array([p.X(), p.Y()])), np.array([-d.Y(), d.X()]) / geometry.size[::-1]
+            across /= max(np.linalg.norm(across), 1e-300)
+            steps = np.geomspace(1e-7, 0.2, 30)
+            inner = geometry.to_uv(np.vstack([at + steps[:, None] * across, at - steps[:, None] * across]))
+            inside = np.flatnonzero(geometry.inside(inner))
+            if len(inside):
+                found.append(inner[inside[len(inside) // 2]])
+    return np.array(found).reshape(-1, 2)

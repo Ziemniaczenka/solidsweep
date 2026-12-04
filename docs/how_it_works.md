@@ -8,9 +8,14 @@ This page explains the method behind `solid_sweep()`: for contributors, and for 
   - [The cell method](#the-cell-method)
   - [Folds](#folds)
   - [When it doesn't work](#when-it-doesnt-work)
+- [Curved paths, step by step](#curved-paths-step-by-step)
+  - [One angle decides](#one-angle-decides)
+  - [The faces of the boundary](#the-faces-of-the-boundary)
+  - [Tight bends](#tight-bends)
+  - [What doesn't work yet](#what-doesnt-work-yet)
 - [How results are checked](#how-results-are-checked)
 - [Motions: path, gizmo and rotation](#motions-path-gizmo-and-rotation)
-- [Curved paths and rotation (planned)](#curved-paths-and-rotation-planned)
+- [Paths in space and rotation (planned)](#paths-in-space-and-rotation-planned)
 - [The code](#the-code)
 - [Contributing](#contributing)
 - [Roadmap](#roadmap)
@@ -89,6 +94,8 @@ A fuse has to find out which parts of the solids are inside of others, and OCCT 
 3. A cell is covered by the motion completely or not at all. One point inside tells which, some more confirm it.
 4. The covered cells are joined by leaving out the faces between two of them.
 
+Sometimes OCCT cuts all faces correctly and still loses a cell. Then the faces alone are enough: a piece belongs to the result if it is covered on one side only.
+
 This also works for everything the normal way can do, with the same result. It is the second choice only because it is slower.
 
 ### Folds
@@ -106,7 +113,65 @@ Where a silhouette runs along the move, the wall it draws folds back on itself. 
 
 ### When it doesn't work
 
-Some directions are still too much for OCCT, mostly when silhouettes run almost along the edges of a freeform body, or when the move is almost, but not exactly, parallel to fillets or to the plane of a complete ring. A slightly different direction usually works.
+Some directions are still too much for OCCT, mostly when silhouettes run almost along the edges of a freeform body, or when the move is almost, but not exactly, parallel to small fillets or to the plane of a complete ring. A slightly different direction usually works.
+
+## Curved paths, step by step
+
+This works for paths in one plane, if the body doesn't turn. Corners are allowed.
+
+On a curved path a point of the surface can be front for a part of the time only. Take every surface point and all the times at which it is front. Together with the body at the start, that is the swept volume. The engine builds the border of this set, face by face.
+
+### One angle decides
+
+Without rotation, $h$ depends only on two directions in the plane of the path: $\varphi$, the direction of travel, and $\psi(x)$, the direction in which the normal points as seen in that plane. A point is front exactly when
+
+```math
+|\psi(x) - \varphi(t)| < 90^\circ
+```
+
+So the path is cut into **slabs** in which $\varphi$ only grows or only shrinks, by 100° at most. Then each point changes sides at most once per slab, and the time of it follows from the angle alone. There are cuts at corners and inflections, and where a straight part begins. The engine uses the parameter of the path's own curve as its clock, because the speed doesn't matter for the volume. So arcs and splines stay exact.
+
+An arc often ends exactly where it is parallel to a flat face, or a tiny bit later. If it ends 0.001° later, the face first changes sides and then moves out by 0.000000005 mm, and nothing can tell its two positions apart. So the last bit of such a path is replaced by a straight line along the face, if that moves the end by less than a tenth of the tolerance. The same is done for the edges where a fillet begins, because a silhouette would only leave them by a hair.
+
+### The faces of the boundary
+
+| Face | What it is | Its surface |
+| --- | --- | --- |
+| **Caps** | the pieces of the body that are back at the start or front at the end. At a corner, the pieces that change sides there | the body's own |
+| **Strips** | what an edge of the body draws while one of its two faces is front and the other is back | plane, cylinder, extrusion, or a spline surface |
+| **Envelopes** | what the silhouette draws as it wanders over a round face | torus behind a ball on an arc, cylinder and cone behind cylinders and cones, otherwise a surface of revolution or a spline surface |
+| **Flipped faces** | a flat face changes sides as a whole, at one moment. A copy of it stays at that position | the body's own |
+
+All of these are built directly between the curves that border them. Two faces that meet use the same edge object, so nothing has to be sewn, and each edge has two faces by construction. Splines are fitted to $10^{-7}$ mm.
+
+Which of the areas between the curves belong to the boundary is decided in the parameter plane of each surface: along the edge and along time for a strip, along the silhouette and along time for an envelope (`geom/arrange.py`).
+
+For a convex body on a path that doesn't bend too much, these faces are the result. Some faces can't be on the outside anywhere: strips behind concave edges, and envelopes of hollow faces. If there are any of them, or if the faces cross each other, the [cell method](#the-cell-method) sorts out what is outside. It first tries without the hidden faces, then with them.
+
+For a ball with radius $r$ on a path with length $L$ and for an upright cylinder with height $H$, the volume is known:
+
+```math
+V = \pi r^2 L + \tfrac43 \pi r^3, \qquad V = H\,(2 r L + \pi r^2)
+```
+
+### Tight bends
+
+The envelope folds back over itself where a face and the path bend equally, for example when a ball of radius 10 moves on an arc of radius 8. With the normal curvature $\kappa_S$ of the surface in the direction of travel and the curvature $\kappa_\Gamma$ of the path towards the surface's normal, that is where
+
+```math
+\kappa_S = \kappa_\Gamma
+```
+
+On one side of the fold the envelope can be outside, on the other side it is hidden. So the envelopes are cut exactly along the folds, and the cell method does the rest. The folds are straight lines on cylinders, points on the axis of an arc for round faces, and traced curves on splines and cones.
+
+### What doesn't work yet
+
+These raise an error, never a wrong solid:
+
+- Freeform faces while the path is curved, like lofts. So do tori that don't lie in the plane of the path: the fillet around a hole, unless the hole is perpendicular to that plane. On straight parts of a path they are no problem.
+- A ball that is larger than the bend radius of a *spline*. On an arc it works. The surfaces come so close to each other there that OCCT can't separate them.
+- A torus on an arc with the same radius.
+- Some moves of parts with very small fillets in concave places. The intersection curves start at such a flat angle that OCCT loses their first 0.01 mm. A slightly different path can help.
 
 ## How results are checked
 
@@ -124,19 +189,19 @@ For a straight move, that is a line from $y$ back along the vector. Either it me
 - `BRepAlgoAPI_Check` finds no faces that cross. The first check can't see that.
 - The point test agrees with the solid at some 1,000 to 20,000 points: 0.001 mm inside and outside of its own faces, of all faces that the true boundary is a part of, and at random places. The second group finds what is missing: for example a small void that was filled by mistake.
 
-**The test suite** goes further, with code that doesn't use the engine (`solidsweep/oracle`). It compares 20,000 random points per case, 200,000 in the slow tests. It also measures how far points on the result are from the true boundary, and compares volumes with formulas where there are any. The signed distance to the swept volume is
+**The test suite** goes further, with code that doesn't use the engine (`solidsweep/oracle`). It compares 1,000 random points per case, and 20,000 to 200,000 with `pytest --slow`. It also measures how far points on the result are from the true boundary, and compares volumes with formulas where there are any. The signed distance to the swept volume is
 
 ```math
 \mathrm{dist}(y, SV) = \min_{t \in [0,1]} \mathrm{dist}\bigl(g(t)^{-1}\,y,\; S\bigr)
 ```
 
-This is exact outside and on the boundary. Inside, the sign is right, but the point can be deeper than it says. In the tests the points on the results have to be within 0.001 mm. Most are within 0.000001 mm.
+This is exact outside and on the boundary. Inside, the sign is right, but the point can be deeper than it says. In the tests the points on the results have to be within 0.0002 mm, which is twice the tolerance. Most are within 0.000001 mm.
 
 To be fast, the oracle first asks a triangle mesh of the body. The mesh may only decide about points that are farther from it than twice its deflection. Closer points get the exact test.
 
 ## Motions: path, gizmo and rotation
 
-> The motions below exist and are tested, but `solid_sweep()` and `swept_volume()` accept only straight moves without rotation so far.
+> The motions below exist and are tested, but `solid_sweep()` and `swept_volume()` accept only paths in one plane and no rotation so far.
 
 The body is attached to a **gizmo**: a point with three axes. The point rides along the path $\Gamma(s)$, where $s$ from 0 to 1 is the fraction of the path's *length*. The axes say how the body turns:
 
@@ -158,42 +223,23 @@ Details that matter when you use or change it:
 - **`twist`** turns about the direction of travel and comes before `rotation`.
 - **Corners.** Under `FOLLOW` the body turns about the corner point before it goes on. That takes time but no length, so $t$ and $s$ differ there. Everywhere else $t = s$.
 
-## Curved paths and rotation (planned)
+## Paths in space and rotation (planned)
 
-On a curved path a surface point can be front for a part of the time only. The path is divided into intervals in which the direction turns by at most 90°. Then each face is cut where $h = 0$ at the beginning or at the end of the interval. Each piece has its own time window in which it is front:
-
-| At the start | At the end | Sign changes | Front during |
-| --- | --- | --- | --- |
-| front | front | 0 | the whole interval |
-| back | back | 0 | never |
-| back | front | 1 | from $\tau$ to the end |
-| front | back | 1 | from the start to $\tau$ |
-| back | back | 2 | from $\tau_1$ to $\tau_2$ |
-| front | front | 2 | from the start to $\tau_1$, and from $\tau_2$ to the end |
-
-Here $\tau(x)$ is the time with $h(x, \tau) = 0$. At that time the point leaves the front and draws the **envelope**, the surface that the body touches all along its way:
+On a helix, or when the body turns, one angle isn't enough any more. A point can change sides several times, and the surface that it leaves is a general **envelope**:
 
 ```math
 E = \bigcup_{t} \; g(t)\,\{\, x \in \partial S : h(x,t) = 0 \,\}, \qquad \partial SV \;\subseteq\; S_{\text{start}} \cup S_{\text{end}} \cup E
 ```
 
-A ball on an arc is the simplest example: its envelope is a piece of a torus. As with straight moves, neighbours share their walls and the walls cancel.
-
-The envelope folds where a face and the path bend equally, for example when a ball of radius 10 moves on an arc of radius 8. In general, with the normal curvature $\kappa_S$ of the surface in the direction of travel and the curvature $\kappa_\Gamma$ of the path towards the surface's normal, without rotation:
-
-```math
-\kappa_S = \kappa_\Gamma
-```
-
-Such sweeps need an extra step that sorts out which parts of the folded surface are on the outside.
+It has to be fitted for all kinds of faces. It folds where $h$ has a double root in time. The faces of the boundary, the cell method and the checks stay the same.
 
 ## The code
 
 | Folder | What it does |
 | --- | --- |
 | `motion/` | Where the body is at time $t$ and how fast it moves. `path.py` has `PathMotion` and `LinearMotion`, `gizmo.py` the formula above, `frames.py` the path frames, `laws.py` the rotation laws |
-| `geom/` | Tools without any knowledge of sweeping: `sampling.py` (points and normals on faces), `tracer.py` (curves $f = 0$ on a face), `split.py` (cut faces along them), `fit.py` (splines through functions), `prepare.py` (heal a body), `repair.py` (curves on surfaces that don't fit) |
-| `engine/` | Builds the solid. `straight.py` has the steps above, `trimmer.py` the cell method, `walls.py` the better walls, `assemble.py` puts faces together and checks, `boolean.py` runs Booleans in a process of their own |
+| `geom/` | Tools without any knowledge of sweeping: `sampling.py` (points and normals on faces), `tracer.py` (curves $f = 0$ on a face), `split.py` (cut faces along them), `fit.py` (splines through functions), `prepare.py` (heal a body), `repair.py` (curves on surfaces that don't fit), `arrange.py` (areas between curves), `sheet.py` (a surface to build faces on), `weld.py` (faces that share their edges) |
+| `engine/` | Builds the solid. `straight.py` has the steps for straight moves. `curved.py` has those for curved paths, with `route.py` (slabs), `facing.py` (the body and its angles $\psi$), `envelope.py` (strips and envelopes) and `covers.py` (the point test). For both: `trimmer.py` (the cell method), `assemble.py` (puts faces together and checks), `boolean.py` (runs Booleans in a process of their own). `walls.py` has the better walls |
 | `oracle/` | The point test and the distance to the swept volume. Used by the tests. The engine borrows `field.py`, the distance to a resting solid, for its own check |
 | `api.py` | `solid_sweep()` |
 
@@ -207,10 +253,13 @@ These cost time. Most of them only show when you compare with the point test.
 | --- | --- |
 | The glue option of the fuse (`BOPAlgo_GlueShift`) gives wrong volumes for solids that overlap, and the result passes `BRepCheck` | never use it here |
 | `BRepCheck_Analyzer` accepts shells that cross or slide along themselves | also run `BRepAlgoAPI_Check` |
-| The fuse can run forever, and can't be stopped from Python | `boolean.py` runs it in a helper process with a time limit |
+| The fuse can run forever, and can't be stopped from Python. `BRepAlgoAPI_Check` can crash Python | `boolean.py` runs them in a helper process with a time limit |
+| The 2D classifier (`IntTools_FClass2d`) never returns for faces with endless parameters, which Booleans sometimes make | look at the parameters first |
+| `BOPAlgo_MakerVolume` sometimes loses a cell, although it has cut all faces correctly | choose among the cut faces instead |
 | `BRepPrimAPI_MakePrism` sometimes builds a prism inside out, or a flat wall with its normal the wrong way round | compare the orientation of its base with the original face, and check the border of flat walls |
 | `ShapeUpgrade_ShapeDivideClosed` approximates its cuts, up to 0.00001 mm off | replace them by the surface's exact curves |
 | `ShapeUpgrade_UnifySameDomain` changes its input, even when it fails. The curves it makes for joined edges on spheres are up to 0.02 mm off, and it still claims a tolerance of 0.0000001 mm | give it a copy, and repair the curves (`geom/repair.py`) |
+| In Python, OCCT's exceptions don't derive from `Standard_Failure` as they do in C++ | collect all exception classes of `OCP` (`engine/result.py`) |
 | Asking for things a broken shape doesn't have can crash Python | run `BRepCheck_Analyzer` first, and do nothing with shapes that fail it |
 | `BRepClass3d_SolidClassifier` is wrong now and then close to a face | let the nearest surface point and its normal decide |
 | The default volume, also build123d's `.volume`, is 0.6 % off for a freeform loft in the tests. The adaptive variant is 1 % off for a swept torus, and different for every accuracy one asks for | `geom/measure.py` uses `VolumePropertiesGK` |
@@ -221,16 +270,16 @@ These cost time. Most of them only show when you compare with the point test.
 
 Set up the project as described in the [README](../README.md#development).
 
-- **A part that fails:** a `SweepError` with a small example (the body as code or STEP file, and the vector) is a useful bug report. A wrong result is an urgent one.
+- **A part that fails:** a `SweepError` with a small example (the body as code or STEP file, and the vector or path) is a useful bug report. A wrong result is an urgent one.
 - **See what happens inside:** `swept_volume(solid, LinearMotion(v), debug="debug")` saves the intermediate shapes as numbered BREP files. Open them with `import_brep()`.
-- **Tests come first.** `tests/fixtures.py` has the bodies and paths. `compare()` in `tests/test_straight.py` checks any result against the point test. A new case is usually one line.
+- **Tests come first.** `tests/fixtures.py` has the bodies and paths. `assert_covers()` checks any result against the definition of the swept volume. A new case is usually one line.
 - **Never return an unchecked solid.** A `SweepError` is better than a solid that is slightly wrong.
 - **Keep shapes connected.** Pieces that belong together share their edges and faces in OCCT's data structure. Where that isn't possible, gaps and tolerances cause trouble later.
 - **The oracle stays independent** of the engine. It's only worth something as long as it can't make the same mistake.
 
 ## Roadmap
 
-1. Curved paths without rotation, first in a plane, then in space
+1. Paths in space without rotation, and freeform faces on curved paths
 2. Rotation: following the path, twist, rotation laws
 3. `solid_sweep()` with all options, and support for `BuildPart`
 4. Exact surfaces in more cases, and speed

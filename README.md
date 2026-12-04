@@ -8,6 +8,10 @@ from solidsweep import solid_sweep
 
 plug = fillet(Box(9, 20, 3.2).edges().filter_by(Axis.Y), 1.5)
 case = Box(20, 40, 10) - solid_sweep(plug, (0, 15, 0))  # the room the plug needs to slide in
+
+pin = Cylinder(2, 6)
+track = Line((0, 0), (20, 0)) + CenterArc((20, 15, 0), 15, -90, 90)
+block = Pos(15, 10, -2) * Box(60, 40, 6) - solid_sweep(pin, track)  # the same along a curved path
 ```
 
 The result has real faces (planes, cylinders, splines...), not a stack of copies. build123d's own `sweep()` moves a 2D sketch along a path; this moves a solid.
@@ -16,14 +20,24 @@ The result has real faces (planes, cylinders, splines...), not a stack of copies
 
 | | |
 | --- | --- |
-| Straight moves of any solid, without rotation | works |
-| Curved paths | planned |
+| Straight moves of any solid | works |
+| Curved paths in one plane, with corners if you like. The body keeps its orientation | works for bodies of planes, cylinders, cones and spheres, see [below](#limits-on-curved-paths) |
+| Paths in space, like a helix | planned |
 | Rotation on the way: following the path, twist, free rotation | planned |
 | Adding the result to a `BuildPart` by itself | planned: use `add()` for now |
 
 - **Every result is checked:** valid, closed, doesn't cross itself, and right at 1,000 to 20,000 test points. If nothing passes you get a `SweepError` instead of a doubtful solid.
-- **How often it works:** 237 of 240 random moves of 15 test bodies gave a result. Compared with the definition of the swept volume, none of them was more than 0.0001 mm off. The 3 others, with two lofts and a complete ring, raised a `SweepError`. Changing the direction a little can help.
-- **How long it takes:** 1 to 4 s for simple bodies, 10 to 30 s for a part with 79 faces, up to a few minutes for difficult moves. Most of that is the checking.
+- **How often it works:** 237 of 240 random straight moves of 15 test bodies gave a result. Compared with the definition of the swept volume, none of them was more than 0.0001 mm off. The 3 others, with two lofts and a complete ring, raised a `SweepError`. Changing the direction a little can help.
+- **The hardest cases** are paths that run *almost* along a face or edge. 166 of 168 arcs that start or end 0.000001° to 2° off such a direction gave a correct result, with 7 test bodies, most of them with fillets. 2 raised a `SweepError`. For straight moves that miss an axis by 0.0001° to 10° it was 135 of 144: all of those with a filleted box, but not all with a slot or a ring with fillets.
+- **How long it takes:** 1 to 4 s for simple bodies and straight moves, 2 to 10 s on curved paths, 10 to 30 s for a part with 79 faces, up to a few minutes for difficult moves. Most of that is the checking.
+
+### Limits on curved paths
+
+These raise a `SweepError`:
+
+- freeform faces while the path is curved (lofts, for example). Fillets around a hole are tori, and work only if the hole is perpendicular to the plane of the path. Straight parts of a path have no such limit
+- a ball that is larger than the bend radius of a spline. On an arc it works
+- some parts with very small fillets in concave places. A slightly different path can help
 
 The version is 0.x: names and arguments can still change.
 
@@ -42,9 +56,9 @@ The same line without the quotes works in a `requirements.txt`.
 `solid_sweep(body, path, tolerance=1e-4, clean=True)` returns a `Part`.
 
 - `body`: a solid or a part. Several solids are swept one by one and joined.
-- `path`: a vector, or a straight `Edge` or `Wire`. Only its direction and length count. The body starts where it is.
+- `path`: a vector, or an `Edge` or `Wire` that is straight or lies in one plane. Only its shape counts, not where it is. The body starts where it is, and moves the way the path goes from its start.
 
-[examples/straight.py](examples/straight.py) shows a gallery, some difficult moves and a real part. It needs the OCP CAD Viewer: `pip install -e ".[examples]"`.
+[examples/straight.py](examples/straight.py) and [examples/curved.py](examples/curved.py) show galleries, difficult moves and a real part. They need the OCP CAD Viewer: `pip install -e ".[examples]"`.
 
 To see how a result is made, save the intermediate shapes and open them with `import_brep()`:
 
@@ -63,8 +77,8 @@ cd solidsweep
 python -m venv .venv
 .venv\Scripts\activate            (Linux, macOS: source .venv/bin/activate)
 pip install -e ".[test,examples]"
-pytest                            about 30 minutes
-pytest -m slow                    200,000 random points per body, about 5 minutes
+pytest                            about 5 minutes, for daily work
+pytest --slow                     everything, with 20 times as many test points: about an hour
 ```
 
 The tests compare each result with the definition of the swept volume. That code (`solidsweep/oracle`) doesn't use the engine that builds the solids. They only share the motion and the evaluation of points and normals on faces.

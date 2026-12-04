@@ -17,6 +17,7 @@ class Curve:
     """The 3D curve of an edge, in the direction of the edge, as a rational B-spline."""
 
     def __init__(self, edge, backwards: bool = False):
+        self.edge, self.backwards = edge, backwards
         adaptor = BRepAdaptor_Curve(edge)
         curve = BRep_Tool.Curve_s(edge, 0.0, 1.0)
         first, last = adaptor.FirstParameter(), adaptor.LastParameter()
@@ -29,6 +30,7 @@ class Curve:
             spline.SetNotPeriodic()
         if backwards:
             spline.Reverse()
+        self.geom = spline  # the same curve for OCCT, with the same parameter
         self.degree = spline.Degree()
         self.knots = np.array([spline.Knot(i) for i in range(1, spline.NbKnots() + 1)])
         self.multiplicity = np.array([spline.Multiplicity(i) for i in range(1, spline.NbKnots() + 1)])
@@ -38,7 +40,7 @@ class Curve:
         self._spline = BSpline(np.repeat(self.knots, self.multiplicity), homogeneous, self.degree)
 
     def __call__(self, u: np.ndarray, derivatives: int = 0) -> list[np.ndarray]:
-        """[point, first derivative, second derivative] at u, as many as asked for. Each is (N, 3)."""
+        """[point, first, second, third derivative] at u, as many as asked for. Each is (N, 3)."""
         u = np.asarray(u, float)
         h = [self._spline(u, nu=k) for k in range(derivatives + 1)]
         w = [x[..., 3:] for x in h]
@@ -47,6 +49,8 @@ class Curve:
             out.append((h[1][..., :3] - w[1] * out[0]) / w[0])
         if derivatives >= 2:
             out.append((h[2][..., :3] - 2 * w[1] * out[1] - w[2] * out[0]) / w[0])
+        if derivatives >= 3:
+            out.append((h[3][..., :3] - 3 * w[1] * out[2] - 3 * w[2] * out[1] - w[3] * out[0]) / w[0])
         return out
 
     def possible_kinks(self) -> np.ndarray:

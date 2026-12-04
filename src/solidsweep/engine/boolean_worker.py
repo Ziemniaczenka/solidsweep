@@ -1,7 +1,7 @@
-"""The helper process that runs Booleans for boolean.py. It imports only OCP, so that it starts fast.
+"""The helper process that runs Booleans and checks for boolean.py. It imports only OCP, so that it starts fast.
 
 One task per line on stdin: operation, input file, output file, fuzzy value, time limit, separated by tabs. The answer
-is one line on stdout. A Boolean that takes longer than its limit ends the whole process: OCCT can't be interrupted.
+is one line on stdout. Whatever takes longer than its limit ends the whole process: OCCT can't be interrupted.
 """
 
 import faulthandler
@@ -10,8 +10,8 @@ import sys
 
 import OCP.collections as oc
 from OCP.BinTools import BinTools
-from OCP.BOPAlgo import BOPAlgo_MakerVolume
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+from OCP.BOPAlgo import BOPAlgo_Builder, BOPAlgo_MakerVolume
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Check, BRepAlgoAPI_Fuse
 from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
 
 
@@ -53,6 +53,24 @@ def cells(faces: list[TopoDS_Shape], fuzzy: float) -> TopoDS_Shape | None:
     return None if operation.HasErrors() else operation.Shape()
 
 
+def split(faces: list[TopoDS_Shape], fuzzy: float) -> TopoDS_Shape | None:
+    """The faces, cut wherever they meet. They share their edges then, and faces that lie on each other become one."""
+    operation = BOPAlgo_Builder()
+    operation.SetArguments(_list(faces))
+    operation.SetFuzzyValue(fuzzy)
+    operation.SetRunParallel(True)
+    operation.Perform()
+    return None if operation.HasErrors() else operation.Shape()
+
+
+def check(shapes: list[TopoDS_Shape]) -> str:
+    """Faults in the first shape, separated by spaces."""
+    operation = BRepAlgoAPI_Check(shapes[0], True, True)
+    if operation.IsValid():
+        return ""
+    return " ".join(str(r.GetCheckStatus()).rsplit(".", 1)[-1].split(":")[0].replace("BOPAlgo_", "") for r in operation.Result()) or "unknown"
+
+
 def main() -> None:
     nowhere = open(os.devnull, "w")
     for line in sys.stdin:
@@ -61,10 +79,13 @@ def main() -> None:
         try:
             shapes = TopoDS_Shape()
             BinTools.Read_s(shapes, source)
-            result = {"fuse": fuse, "cells": cells}[name](_parts(shapes), float(fuzzy))
-            answer = "the Boolean failed" if result is None else "ok"
-            if result is not None:
-                BinTools.Write_s(result, target)
+            if name == "check":
+                answer = "ok " + check(_parts(shapes))
+            else:
+                result = {"fuse": fuse, "cells": cells, "split": split}[name](_parts(shapes), float(fuzzy))
+                answer = "the Boolean failed" if result is None else "ok"
+                if result is not None:
+                    BinTools.Write_s(result, target)
         except Exception as problem:  # OCCT raises many types
             answer = f"{type(problem).__name__}: {problem}".replace("\n", " ")
         faulthandler.cancel_dump_traceback_later()

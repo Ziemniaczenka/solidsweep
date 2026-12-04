@@ -15,7 +15,6 @@ If no result passes the checks, the cell method takes over (trimmer.py).
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
-from time import perf_counter
 
 import numpy as np
 from build123d import Solid
@@ -26,7 +25,6 @@ from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Vec
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.Standard import Standard_Failure
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_OUT, TopAbs_SOLID
 from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
@@ -38,14 +36,13 @@ from ..geom.split import SplitBody, SplitError, split_body, split_faces
 from ..geom.topo import ShapeMap, compound, explore, unique
 from ..geom.tracer import TraceError, cut_at_folds
 from ..oracle.field import BodyField
-from .assemble import Covered, cancel_pairs, problem_with, self_intersections, solid_from_faces, unify
+from .assemble import Covered, cancel_pairs, first_correct, self_intersections, solid_from_faces, unify
 from .boolean import fuse
-from .result import SweepError, SweepReport, SweepResult
-from .trimmer import covered_volume, without_hairs
+from .result import OCCT_ERRORS, SweepError, SweepReport, SweepResult
+from .trimmer import cell_method
 from .walls import improve_wall, turn_plane
 
 FLAT = 1e-9  # |normal . direction| below this: sliding
-CELLS_LIMIT = 120.0  # seconds for all attempts of the cell method together
 
 
 def sweep_straight(body: Solid, vector: np.ndarray, tolerance: float, clean: bool, dump: Dump, method: str | None = None) -> SweepResult:
@@ -77,40 +74,14 @@ def sweep_straight(body: Solid, vector: np.ndarray, tolerance: float, clean: boo
     candidates = (merged or plain).outside()
 
     with report.timed("validate"):
-        covered, reasons = StraightPointTest(body, vector), []
+        covered = StraightPointTest(body, vector)
     ways = []
     if method != "cells":
         ways += [_glue_and_fuse(p, fuzzy, report, dump) for p in (merged, plain) if p]
         ways.append(_glue_everything(merged or plain, report))
     if method != "fuse":
         ways.append(_cells(split, merged or plain, covered, fuzzy, tolerance, report, dump))
-    for way in ways:
-        while True:
-            try:
-                shape = next(way, None)
-            except (SweepError, SplitError, Standard_Failure) as problem:
-                reasons.append(str(problem))
-                break
-            if shape is None:
-                break
-            if not BRepCheck_Analyzer(shape).IsValid():  # OCCT can crash on broken shapes: don't do anything with them
-                reasons.append("BRepCheck: not valid")
-                dump("rejected", shape)
-                continue
-            for tidy in (unify, lambda x: x) if clean else (lambda x: x,):
-                with report.timed("unify"):
-                    result = tidy(shape)
-                if tidy is unify and result is shape:
-                    continue  # nothing joined
-                with report.timed("validate"):
-                    problem = problem_with(result, covered, 10 * fuzzy, candidates)
-                if problem is None:
-                    dump("result", result)
-                    return SweepResult(Solid(next(explore(result, TopAbs_SOLID))), report)
-                reasons.append(problem)
-                dump("rejected", result)
-    tried = "\n  ".join(dict.fromkeys(reasons))
-    raise SweepError(f"no correct solid found. A slightly different direction may work. Tried:\n  {tried}")
+    return first_correct(ways, covered, 10 * fuzzy, candidates, clean, report, dump)
 
 
 def _snap(vector: np.ndarray, solid: TopoDS_Solid, limit: float) -> np.ndarray:
@@ -196,7 +167,7 @@ class _Pieces:
                 return None
             merged = _Pieces.of(faces, self.vector, tolerance)
             return merged if set(merged.sides) == set(self.sides) else None
-        except (SweepError, Standard_Failure):
+        except (SweepError, *OCCT_ERRORS):
             return None
 
 
@@ -240,33 +211,18 @@ def _glue_everything(pieces: _Pieces, report: SweepReport) -> Iterator[TopoDS_Sh
 
 
 def _cells(split: SplitBody, pieces: _Pieces, covered: Covered, fuzzy: float, tolerance: float, report: SweepReport, dump: Dump) -> Iterator[TopoDS_Shape]:
-    """The cell method. Which version of the faces OCCT can do isn't predictable, so there are a few to try."""
-    report.fallback_used, report.fused = True, 0
-    start = perf_counter()
+    """The cell method, first with walls that OCCT can intersect better."""
     direction = pieces.vector / np.linalg.norm(pieces.vector)
     with report.timed("split"):
         curves = [cut_at_folds(FaceGeometry(f), c, direction) for f, c in zip(split.parents, split.curves)]
         better = _Pieces.of(split_faces(split.parents, curves).faces if curves != split.curves else split.faces, pieces.vector, tolerance)
         better = better.without_helper_cuts(tolerance) or better
         changed = better.improve_walls() or len(better.faces) != len(pieces.faces)
-    for name, version in (("better", better), ("plain", pieces)) if changed else (("plain", pieces),):
-        report.pieces, report.front = len(version.faces), len(version.front)
-        for part, faces in (("outside", version.outside()), ("everything", ShapeMap(version.everything()).shapes)):
-            dump(f"cells_{name}_{part}", faces)
-            for report.fuzzy in (fuzzy, fuzzy / 10, 0.0):
-                if perf_counter() - start > CELLS_LIMIT:
-                    raise SweepError(f"the search for cells was stopped after {CELLS_LIMIT:g} s")
-                try:
-                    with report.timed("cells"):
-                        result = covered_volume(faces, covered, report.fuzzy)
-                        crossing = BRepCheck_Analyzer(result).IsValid() and self_intersections(result)
-                    yield result
-                    if crossing:
-                        with report.timed("cells"):
-                            others = list(without_hairs(result, covered))
-                        yield from others
-                except SweepError:
-                    continue
+    report.pieces, report.front = len(better.faces), len(better.front)
+    versions = [faces for p in ((better, pieces) if changed else (pieces,)) for faces in (p.outside(), ShapeMap(p.everything()).shapes)]
+    for k, faces in enumerate(versions):
+        dump(f"cells_{k}", faces)
+    yield from cell_method(versions, covered, fuzzy, report)
 
 
 def _facing(face: TopoDS_Face, direction: np.ndarray, length: float, tolerance: float) -> int:
