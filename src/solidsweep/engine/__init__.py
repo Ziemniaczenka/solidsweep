@@ -16,7 +16,14 @@ from .straight import sweep_straight
 
 
 def swept_volume(
-    body: Solid, motion: Motion, tolerance: float = 1e-4, *, clean: bool = True, method: str | None = None, debug: str | Path | None = None
+    body: Solid,
+    motion: Motion,
+    tolerance: float = 1e-4,
+    *,
+    clean: bool = True,
+    max_gap: float | None = None,
+    method: str | None = None,
+    debug: str | Path | None = None,
 ) -> SweepResult:
     """The volume `body` covers during `motion`.
 
@@ -28,11 +35,16 @@ def swept_volume(
         motion: LinearMotion or PathMotion. For now the path has to lie in a plane, and the body may not turn
         tolerance: mm
         clean: join faces that were only cut on the way
+        max_gap: mm. Where two faces touch at a very flat angle, OCCT sometimes ends their curve too early and leaves a gap.
+            Corners and edges shorter than 0.2 mm may have gaps up to this, and the report warns then. Long edges never
+            may: such a gap once hid a wrong solid. 0: no gaps at all, the result is rejected instead. None: 0.02 mm
         method: "fuse" or "cells" uses only this way to build the result, for tests. By default one follows the other
         debug: folder for the intermediate shapes (or set the environment variable SOLIDSWEEP_DEBUG)
     """
     if not tolerance > 0:
         raise ValueError("the tolerance must be larger than 0")
+    if max_gap is not None and not max_gap >= 0:
+        raise ValueError("max_gap can't be negative")
     if method not in (None, "fuse", "cells"):
         raise ValueError(f'method must be "fuse", "cells" or None, not {method!r}')
     if motion.kind not in (MotionKind.STRAIGHT, MotionKind.TRANSLATION):
@@ -40,8 +52,8 @@ def swept_volume(
     report = SweepReport()
     try:
         if motion.kind == MotionKind.TRANSLATION:
-            return sweep_along(body, motion, tolerance, clean, report, Dump(debug), method)
-        return sweep_straight(body, motion.poses([1.0])[1][0], tolerance, clean, report, Dump(debug), method)
+            return sweep_along(body, motion, tolerance, clean, report, Dump(debug), method, max_gap)
+        return sweep_straight(body, motion.poses([1.0])[1][0], tolerance, clean, report, Dump(debug), method, max_gap=max_gap)
     except SweepError as problem:
         raise (SweepError("\n  ".join([str(problem), *report.warnings])) if report.warnings else problem) from problem.__cause__
     except (TraceError, SplitError, AreaError, np.linalg.LinAlgError, *OCCT_ERRORS) as problem:

@@ -48,12 +48,21 @@ FLAT = 1e-9  # |normal . direction| below this: sliding
 
 
 def sweep_straight(
-    body: Solid, vector: np.ndarray, tolerance: float, clean: bool, report: SweepReport, dump: Dump, method: str | None = None, moved: float = 0.0
+    body: Solid,
+    vector: np.ndarray,
+    tolerance: float,
+    clean: bool,
+    report: SweepReport,
+    dump: Dump,
+    method: str | None = None,
+    moved: float = 0.0,
+    max_gap: float | None = None,
 ) -> SweepResult:
     """Everything `body` covers when it moves by `vector`.
 
     method: "fuse" or "cells" uses only this way. None: first one, then the other
     moved: how far `vector` already is from the real move, at most (mm)
+    max_gap: see swept_volume()
     """
     report.intervals, report.body_faces = [(0.0, 1.0)], len(unique(body.wrapped, TopAbs_FACE))
     with report.timed("prepare"):
@@ -81,7 +90,7 @@ def sweep_straight(
     candidates = (merged or plain).outside()
 
     with report.timed("validate"):
-        points = PointCheck(StraightPointTest(body, vector), 10 * fuzzy, candidates)
+        points = PointCheck(StraightPointTest(body, vector), 10 * fuzzy, candidates, max_gap)
     ways = []
     if method != "cells":
         ways += [_glue_and_fuse(p, fuzzy, report, dump) for p in (merged, plain) if p]

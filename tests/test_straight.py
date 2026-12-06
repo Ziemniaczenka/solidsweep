@@ -12,7 +12,7 @@ from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS
 
 from solidsweep import LinearMotion, SweepError, solid_sweep, swept_volume
-from solidsweep.engine.assemble import PointCheck, cancel_pairs, problem_with, self_intersections, solid_from_faces
+from solidsweep.engine.assemble import GAP, PointCheck, cancel_pairs, problem_with, self_intersections, solid_from_faces
 from solidsweep.engine.boolean import fuse
 from solidsweep.engine.straight import StraightPointTest
 from solidsweep.geom.measure import volume
@@ -234,13 +234,15 @@ def test_wrong_shape_is_rejected():
 
 def test_a_solid_with_a_huge_tolerance_is_rejected():
     """A Boolean once closed a gap of 1.8 mm by giving a vertex that tolerance. The volume was 66 mm3 wrong, and BRepCheck found nothing."""
-    points = PointCheck(StraightPointTest(Box(10, 10, 5).solid(), np.array([10.0, 0, 0])), 1e-3)
+    moved = StraightPointTest(Box(10, 10, 5).solid(), np.array([10.0, 0, 0]))
+    points, strict = PointCheck(moved, 1e-3, max_gap=GAP), PointCheck(moved, 1e-3)  # by default, and as in all other tests
     shape = (Pos(5, 0, 0) * Box(20, 10, 5)).solid().wrapped
-    assert problem_with(shape, points) is None
+    assert problem_with(shape, points) is None and problem_with(shape, strict) is None
     vertices = [TopoDS.Vertex(v) for v in unique(shape, TopAbs_VERTEX)]
     for v in vertices:
         BRep_Builder().UpdateVertex(v, 0.01)  # that happens where faces touch at a very flat angle, and is harmless
     assert problem_with(shape, points) is None
+    assert "a gap of 0.01 mm" in problem_with(shape, strict)
     BRep_Builder().UpdateEdge(TopoDS.Edge(unique(shape, TopAbs_EDGE)[0]), 0.004)  # but not along a whole edge
     assert BRepCheck_Analyzer(shape).IsValid() and "a gap of 0.004 mm" in problem_with(shape, points)
     BRep_Builder().UpdateVertex(vertices[0], 1.8)

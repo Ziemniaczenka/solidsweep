@@ -26,6 +26,7 @@ from .boolean import faults, signed_volume
 from .result import OCCT_ERRORS, SweepError, SweepReport, SweepResult
 
 GAP, SHORT = 0.02, 0.2  # mm: where faces touch at a very flat angle, OCCT leaves gaps of up to 0.018 mm at corners and tiny edges
+MAX_GAP = GAP  # what max_gap=None means. The tests set it to 0
 
 
 def cancel_pairs(faces: Iterable[TopoDS_Face]) -> list[TopoDS_Face]:
@@ -155,7 +156,7 @@ def problem_with(shape: TopoDS_Shape, points: "PointCheck") -> str | None:
         return "BRepCheck: not valid"
     if not all(BRep_Tool.IsClosed_s(s) for s in explore(solid, TopAbs_SHELL)):
         return "not closed"
-    if gap := _too_wide(solid, points.margin):
+    if gap := _too_wide(solid, points.margin, points.max_gap):
         return f"edges that don't meet: OCCT allows a gap of {gap:.2g} mm somewhere"  # and BRepCheck doesn't look inside of it
     if signed_volume(solid) <= 0:
         return "negative volume"
@@ -171,9 +172,12 @@ def problem_with(shape: TopoDS_Shape, points: "PointCheck") -> str | None:
     return points.all(solid, field)
 
 
-def _too_wide(solid: TopoDS_Solid, margin: float) -> float | None:
-    """The largest tolerance, if it's too large. A wall once missed a plane by 0.004 mm along 5 mm, and the solid was 0.025 mm off."""
-    if (gap := largest_tolerance(solid)) > max(margin, GAP):
+def _too_wide(solid: TopoDS_Solid, margin: float, max_gap: float) -> float | None:
+    """The largest tolerance, if it's too large. A wall once missed a plane by 0.004 mm along 5 mm, and the solid was 0.025 mm off.
+
+    Corners and edges shorter than SHORT may have up to max_gap, all other edges only the margin.
+    """
+    if (gap := largest_tolerance(solid)) > max(margin, max_gap):
         return gap
     wide = [e for e in unique(solid, TopAbs_EDGE) if BRep_Tool.Tolerance_s(e) > margin]
     return max((BRep_Tool.Tolerance_s(e) for e in wide if GCPnts_AbscissaPoint.Length_s(BRepAdaptor_Curve(e)) > SHORT), default=None)
@@ -197,9 +201,10 @@ class PointCheck:
 
     FEW = 1500
 
-    def __init__(self, covered: Covered, margin: float, candidates: Iterable[TopoDS_Face] = ()):
-        """margin: how far from the faces the points are (mm)"""
+    def __init__(self, covered: Covered, margin: float, candidates: Iterable[TopoDS_Face] = (), max_gap: float | None = None):
+        """margin: how far from the faces the points are (mm). max_gap: see swept_volume(), None: MAX_GAP"""
         self.covered, self.margin, self._candidates = covered, margin, list(candidates)
+        self.max_gap = MAX_GAP if max_gap is None else max_gap
         self.wrong: list[np.ndarray] = []  # places where a solid was wrong. Whoever wants to know empties it first
         self._points: np.ndarray | None = None  # beside the candidates, in any order
         self._states = np.empty(0, bool)  # of the first of them: covered or not. They are the same for all solids

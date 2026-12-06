@@ -72,13 +72,16 @@ class _Level:
         return self.split.marks[self.split.edges.find(edge.shape)]
 
 
-def sweep_along(body: Solid, motion: GizmoMotion, tolerance: float, clean: bool, report: SweepReport, dump: Dump, method: str | None = None) -> SweepResult:
+def sweep_along(
+    body: Solid, motion: GizmoMotion, tolerance: float, clean: bool, report: SweepReport, dump: Dump, method: str | None = None, max_gap: float | None = None
+) -> SweepResult:
     """Everything `body` covers on a planar path, without turning.
 
     method: "fuse" only glues the faces of the boundary together, "cells" only uses the cell method. None: one, then the other
+    max_gap: see swept_volume()
     """
     if (straight := _straight(motion, tolerance / 2)) is not None:
-        return sweep_straight(body, straight[0], tolerance, clean, report, dump, method, moved=straight[1])
+        return sweep_straight(body, straight[0], tolerance, clean, report, dump, method, moved=straight[1], max_gap=max_gap)
     report.body_faces = len(unique(body.wrapped, TopAbs_FACE))
     with report.timed("prepare"):
         solid = prepare(body)
@@ -104,7 +107,7 @@ def sweep_along(body: Solid, motion: GizmoMotion, tolerance: float, clean: bool,
     dump("outside", outside)
     dump("hidden", [f for f, real in zip(boundary.faces, boundary.real) if not real])
     with report.timed("validate"):
-        points = PointCheck(PathPointTest(Solid(solid), route), 10 * fuzzy, outside)
+        points = PointCheck(PathPointTest(Solid(solid), route), 10 * fuzzy, outside, max_gap)
     ways = []
     if method != "cells":
         ways.append(_glue(boundary, report))

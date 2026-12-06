@@ -9,7 +9,7 @@ from .engine.boolean import fuse
 from .motion import LinearMotion, PathMotion
 
 
-def solid_sweep(body: Solid | Part, path: VectorLike | Edge | Wire, *, tolerance: float = 1e-4, clean: bool = True) -> Part:
+def solid_sweep(body: Solid | Part, path: VectorLike | Edge | Wire, *, tolerance: float = 1e-4, clean: bool = True, max_gap: float | None = None) -> Part:
     """Everything `body` covers while it moves along `path`, without turning.
 
         pocket = block - solid_sweep(plug, (0, 20, 0))
@@ -24,12 +24,13 @@ def solid_sweep(body: Solid | Part, path: VectorLike | Edge | Wire, *, tolerance
             starts where it is and moves the way the path goes from its start. Corners are allowed
         tolerance: mm
         clean: join faces that were only cut on the way
+        max_gap: the largest gap allowed at corners (mm), see swept_volume(). 0: none. None: 0.02 mm
     """
     solids = body.solids()
     if not solids:
         raise ValueError("the body has no solid")
     motion = PathMotion(path) if hasattr(path, "edges") else LinearMotion(path)
-    swept = [swept_volume(s, motion, tolerance, clean=clean).solid for s in solids]
+    swept = [swept_volume(s, motion, tolerance, clean=clean, max_gap=max_gap).solid for s in solids]
     if len(swept) == 1:
         return Part(swept)
     joined = fuse([s.wrapped for s in swept], tolerance)

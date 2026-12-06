@@ -197,7 +197,7 @@ For a straight move, that is a line from $y$ back along the vector. Either it me
 **Every result** that `solid_sweep()` returns has passed these checks:
 
 - It is one closed solid, and OCCT's `BRepCheck_Analyzer` accepts it.
-- No edge has a tolerance above 0.001 mm (10 × the one asked for). OCCT closes gaps by raising tolerances, and no other check looks inside of them. Only corners and edges shorter than 0.2 mm may have up to 0.02 mm: where two faces touch at a very flat angle, OCCT sometimes ends their curve too early. The report has a warning then.
+- No edge has a tolerance above 0.001 mm (10 × the one asked for). OCCT closes gaps by raising tolerances, and no other check looks inside of them. Only corners and edges shorter than 0.2 mm may have up to 0.02 mm: where two faces touch at a very flat angle, OCCT sometimes ends their curve too early. The report has a warning then. `max_gap` sets this limit, and `max_gap=0` rejects such gaps too. The tests run that way (`tests/conftest.py`).
 - `BRepAlgoAPI_Check` finds no faces that cross. The first check can't see that.
 - The point test agrees with the solid at some 1,000 to 20,000 points: 0.001 mm inside and outside of its own faces, of all faces that the true boundary is a part of, and at random places. The second group finds what is missing: for example a small void that was filled by mistake. 1,500 points of it are tested first, so most wrong solids are rejected within seconds.
 

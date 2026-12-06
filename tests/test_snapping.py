@@ -145,6 +145,38 @@ def test_curved_move_with_noise(name, path, how, angle):
     assert fx.mesh_volume(noisy.solid.wrapped) == pytest.approx(fx.mesh_volume(exact.solid.wrapped), abs=0.02)
 
 
+# --- results that were wrong or lost once. They take 40 to 200 s. The quick test of the rule that catches them is
+# test_a_solid_with_a_huge_tolerance_is_rejected() in test_straight.py
+def rounded_slot():
+    return fillet((Box(24, 14, 6) - extrude(SlotOverall(12, 5), 6, both=True)).edges().group_by(Axis.Z)[-1], 0.8).solid()
+
+
+@slow
+def test_a_path_turned_by_almost_nothing_was_66_mm3_too_large():
+    """A Boolean gave one vertex a tolerance of 1.8 mm, and BRepCheck found nothing. Right: 5640.2 mm3"""
+    body, motion = tapered_and_filleted(), PathMotion(turned(slot(), "in its plane", 1e-7))
+    solid = fx.assert_valid_solid(swept_volume(body, motion).solid)
+    assert volume(solid.wrapped) == pytest.approx(5640.2, abs=0.1)
+    fx.assert_covers(solid, body, motion)
+
+
+@slow
+def test_a_gap_along_an_edge_hid_a_wrong_solid():
+    """A wall missed a plane by 0.004 mm along 4.6 mm, and the solid was 0.025 mm off. Now no solid is found."""
+    body, motion = rounded_slot(), LinearMotion((4.999931461237134, 0.026165960301185218, 0.0008517350615943128))
+    try:
+        solid = swept_volume(body, motion).solid
+    except SweepError:
+        return  # it may be found once, but never wrong
+    fx.assert_covers(fx.assert_valid_solid(solid), body, motion)
+
+
+@slow
+@pytest.mark.xfail(raises=SweepError, strict=True, reason="was lost for more than 10 minutes, now gives up within two minutes")
+def test_ring_moved_slightly_off_its_plane():
+    swept_volume(fx.torus(), LinearMotion((-2.091, -7.424, -0.56)))
+
+
 # --- what can't be snapped
 def test_a_move_beyond_the_tolerance_gets_a_warning():
     assert "0.0029 degrees off" in swept_volume(fx.box(), LinearMotion((1e-3, 20, 0))).report.warnings[0]
