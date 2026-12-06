@@ -78,9 +78,11 @@ cd solidsweep
 python -m venv .venv
 .venv\Scripts\activate            (Linux, macOS: source .venv/bin/activate)
 pip install -e ".[test,examples]"
-pytest                            about 5 minutes, for daily work
-pytest --slow                     everything, with 20 times as many test points: one to two hours
+pytest -n auto                    about 1.5 minutes, for daily work
+pytest -n auto --slow             everything, with 20 times as many test points: about half an hour
 ```
+
+`-n auto` runs one process per CPU core (8 here). Without it, the tests run one after another: 7 minutes, and one to two hours with `--slow`.
 
 The tests compare each result with the definition of the swept volume. That code (`solidsweep/oracle`) doesn't use the engine that builds the solids. They only share the motion and the evaluation of points and normals on faces.
 

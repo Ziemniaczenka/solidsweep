@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 dependencies = ["build123d==0.13.0", "numpy", "scipy"]
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "pytest-xdist[psutil]"]
 examples = ["ocp_vscode", "ipykernel"]
 
 [tool.setuptools.packages.find]
@@ -22,3 +22,4 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
+addopts = "--dist worksteal"  # with -n: a free process takes waiting tests from a busy one
