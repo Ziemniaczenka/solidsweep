@@ -13,10 +13,16 @@ from OCP.BinTools import BinTools
 from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
+from ..geom.measure import rough_area, rough_volume
 from ..geom.topo import compound, explore, unique
 from .result import SweepError
 
 TIME_LIMIT = 60.0  # seconds for one Boolean or check
+TIME_FOR_VOLUME = 10.0
+
+
+class BooleanFailed(SweepError):
+    """There is no result at all."""
 
 
 class _Worker:
@@ -49,10 +55,10 @@ class _Worker:
             raise
         if not line:
             self.stop()
-            raise SweepError(f"a Boolean{' check' * (operation == 'check')} took longer than {limit:g} s or crashed, and was stopped")
+            raise BooleanFailed(f"a Boolean{' check' * (operation == 'check')} took longer than {limit:g} s or crashed, and was stopped")
         answer = line.removeprefix("answer:").strip()
         if answer.split(" ")[0] != "ok":
-            raise SweepError(answer)
+            raise BooleanFailed(answer)
         return answer.removeprefix("ok").strip()
 
     def _start(self) -> None:
@@ -110,3 +116,18 @@ def split(faces: list[TopoDS_Face], fuzzy: float, limit: float | None = None) ->
 def faults(shape: TopoDS_Shape, limit: float | None = None) -> list[str]:
     """What BRepAlgoAPI_Check finds: faces that cross or lie on each other, and edges that are too small."""
     return _worker.ask("check", [shape], 0.0, TIME_LIMIT if limit is None else limit).split()
+
+
+def signed_volume(shape: TopoDS_Shape) -> float:
+    """Good enough to see which side is inside, and whether there is an inside at all.
+
+    Gauss-Kronrod would be exact, but on a face next to a fold it can run forever. So only flat shapes get it, where it counts,
+    and with a time limit.
+    """
+    rough, size = rough_volume(shape)
+    if abs(rough) > 5e-3 * size * rough_area(shape):
+        return rough
+    try:
+        return float(_worker.ask("volume", [shape], 0.0, TIME_FOR_VOLUME))
+    except SweepError:
+        return rough

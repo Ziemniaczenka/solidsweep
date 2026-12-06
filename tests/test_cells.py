@@ -6,26 +6,29 @@ import fixtures as fx
 import numpy as np
 import pytest
 from build123d import *
-from OCP.BRep import BRep_Tool
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.GCPnts import GCPnts_AbscissaPoint
 from OCP.gp import gp_Vec
-from OCP.TopAbs import TopAbs_EDGE
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS
 
-from solidsweep import LinearMotion, SweepError, swept_volume
-from solidsweep.engine.assemble import problem_with, self_intersections
+from solidsweep import LinearMotion, PathMotion, SweepError, swept_volume
+from solidsweep.engine.assemble import PointCheck, problem_with, self_intersections
 from solidsweep.engine.straight import StraightPointTest, _Pieces
-from solidsweep.engine.trimmer import covered_boundary, covered_volume
+from solidsweep.engine import trimmer
+from solidsweep.engine.boolean import BooleanFailed
+from solidsweep.engine.result import SweepReport
+from solidsweep.engine.trimmer import CellError, cell_method, covered_boundary, covered_volume, missed_cut
 from solidsweep.engine.walls import improve_wall
 from solidsweep.geom.measure import area, volume
-from solidsweep.geom.prepare import prepare
-from solidsweep.geom.repair import largest_gap
+from solidsweep.geom.prepare import largest_tolerance, prepare
+from solidsweep.geom.repair import largest_gap, tighten
 from solidsweep.geom.sampling import FaceGeometry
 from solidsweep.geom.split import split_body, split_faces
-from solidsweep.geom.topo import ShapeMap, compound, explore
+from solidsweep.geom.topo import ShapeMap, compound, explore, unique
 from solidsweep.geom.tracer import cut_at_folds
 
 TOLERANCE = 1e-4
@@ -172,9 +175,9 @@ def test_a_filled_void_is_noticed():
     filled = Solid(result.wrapped).fuse(Box(3, 3, 3)).solid().wrapped
     covered = StraightPointTest(body, vector)
     candidates = _Pieces.of(split(body, vector)[0].faces, vector, TOLERANCE).outside()
-    assert problem_with(filled, covered, 1e-3) is None  # this is how it slipped through
-    assert "too much" in problem_with(filled, covered, 1e-3, candidates)
-    assert problem_with(result.wrapped, covered, 1e-3, candidates) is None
+    assert problem_with(filled, PointCheck(covered, 1e-3)) is None  # this is how it slipped through
+    assert "too much" in problem_with(filled, PointCheck(covered, 1e-3, candidates))
+    assert problem_with(result.wrapped, PointCheck(covered, 1e-3, candidates)) is None
 
 
 @pytest.mark.parametrize("name, vector", [("box", (7, 5, 3)), ("tombstone", (10, 0, 0)), ("l_shape", (10, 10, 0))])
@@ -185,6 +188,89 @@ def test_choosing_faces_gives_the_same_as_choosing_cells(name, vector):
     by_cells, by_faces = (method(faces, covered, TOLERANCE) for method in (covered_volume, covered_boundary))
     fx.assert_valid_solid(Solid(by_faces))
     assert volume(by_faces) == pytest.approx(volume(by_cells), rel=1e-9)
+
+
+# --- giving up early. Going on takes minutes, and where OCCT misses a cut it does so every time
+def test_a_missed_cut_is_found(monkeypatch):
+    covered = StraightPointTest(fx.box(), np.array([10.0, 0, 0]))
+    plate = Face.make_rect(60, 8).wrapped  # sticks out of the swept box on both sides
+    walls = [f.wrapped for f in (Pos(5, 0, 0) * Box(30, 10, 5)).faces()]
+    assert missed_cut([plate, *walls], covered, TOLERANCE) is None  # OCCT cuts it
+    monkeypatch.setattr(trimmer, "split", lambda faces, fuzzy: faces)
+    x, y, z = missed_cut([plate, *walls], covered, TOLERANCE)
+    assert abs(x) < 30 and abs(y) < 4 and abs(z) < 1e-4
+
+
+def attempts(monkeypatch, versions, outcome, wrong=lambda n: [], missed=None, before=()):
+    """(number of faces, fuzzy) of each attempt of the cell method if `outcome` is all it gets, and the error in the end."""
+    tried, points = [], PointCheck(None, 1e-3)
+    points.wrong += before
+
+    def way(faces, covered, fuzzy):
+        tried.append((len(faces), fuzzy))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(trimmer, "covered_volume", way)
+    monkeypatch.setattr(trimmer, "covered_boundary", lambda *a: way(*a))
+    monkeypatch.setattr(trimmer, "missed_cut", lambda *a: missed)
+    monkeypatch.setattr(trimmer, "self_intersections", lambda shape: None)
+    with pytest.raises(SweepError) as problem:
+        for _ in cell_method(versions, points, TOLERANCE, SweepReport()):
+            points.wrong += wrong(len(tried))
+        raise SweepError("all were wrong")
+    return tried, str(problem.value)
+
+
+def test_when_the_cell_method_stops(monkeypatch):
+    few = [f.wrapped for f in fx.box().faces()]
+    many, others = [*few, Face.make_rect(1, 1).wrapped], [f.wrapped for f in fx.box().faces()]
+    here = lambda n: [np.array([1.0, 2, 3])]
+    # no result at all: everything is tried
+    assert len(attempts(monkeypatch, [few, many], BooleanFailed("no"))[0]) == 12
+    # a missed cut: also useless with more faces, and for the other method, but not with other faces
+    tried, message = attempts(monkeypatch, [few, many], SweepError("open"), missed=np.zeros(3))
+    assert tried == [(6, TOLERANCE), (6, TOLERANCE / 10)] and "near (0.00, 0.00, 0.00) two faces cross" in message
+    assert len(attempts(monkeypatch, [few, others], SweepError("open"), missed=np.zeros(3))[0]) == 4
+    # wrong at the same place: the next version, then the end
+    tried, message = attempts(monkeypatch, [few, others], fx.box().wrapped, wrong=here)
+    assert [n for n, _ in tried] == [6, 6, 6] and "same place" in message
+    assert len(attempts(monkeypatch, [few, others], fx.box().wrapped, wrong=here, before=here(0) * 3)[0]) == 2  # gluing counts as once
+    tried, message = attempts(monkeypatch, [few, others], CellError("no point", np.array([1.0, 2, 3])))
+    assert [n for n, _ in tried] == [6, 6, 6] and "same place" in message and "no point, near (1.00, 2.00, 3.00)" in message
+    # wrong at other places: the end comes a bit later
+    tried, message = attempts(monkeypatch, [few, others], fx.box().wrapped, wrong=lambda n: [np.array([n, 0.0, 0])])
+    assert len(tried) == 4 and "after 4 wrong results" in message
+
+
+def test_wrong_places_are_tried_first():
+    """The point that showed that one solid is wrong is the first one the next solid has to get right."""
+    points = PointCheck(StraightPointTest(fx.box(), np.array([10.0, 0, 0])), 1e-3)
+    right, short = ((Pos(x / 2, 0, 0) * Box(20 + x, 10, 5)).solid().wrapped for x in (10, 9.9))
+    assert "test points are missing" in problem_with(short, points)
+    assert "a test point is missing" in problem_with(short, points)
+    assert problem_with(right, points) is None
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("plane", [Plane.XY, Plane.XZ], ids=["XY", "XZ"])
+def test_real_part_that_still_fails(plane, monkeypatch):
+    """Where an edge strip leaves a resting face, the two touch, and OCCT doesn't find where they cross. This used to take up to 5 minutes."""
+    tried = []
+    monkeypatch.setattr(trimmer, "cells", lambda *a, real=trimmer.cells: tried.append(1) or real(*a))
+    with pytest.raises(SweepError, match="two faces cross, but OCCT doesn't find the curve"):
+        swept_volume(fx.ffc_guide(), PathMotion(plane * CenterArc((0, 0, 0), 30, 0, 60)))
+    assert len(tried) == 2
+
+
+def test_tolerances_that_hide_nothing_are_reduced():
+    """Booleans sometimes leave 0.001 mm at vertices where the edges meet within 1e-10. BRepCheck doesn't look inside of that."""
+    solid = fx.box().wrapped
+    vertex = TopoDS.Vertex(unique(solid, TopAbs_VERTEX)[0])
+    BRep_Builder().UpdateVertex(vertex, 0.01)
+    tighten(solid)
+    assert largest_tolerance(solid) < 1e-6 and BRepCheck_Analyzer(solid).IsValid()
 
 
 def test_method_argument():

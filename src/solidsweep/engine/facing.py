@@ -21,6 +21,7 @@ from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Solid
 
 from ..geom.sampling import FaceGeometry, interior_points
+from ..geom.snap import unique_directions
 from ..geom.split import split_faces
 from ..geom.topo import ShapeMap, explore, unique
 from ..geom.tracer import _Border, trace
@@ -30,7 +31,31 @@ PARALLEL = 1e-9  # sine of an angle that counts as 0
 _xyz = lambda p: np.array([p.X(), p.Y(), p.Z()])
 
 
-def special_normals(faces: list[FaceGeometry]) -> list[np.ndarray]:
+class Special:
+    """Directions of a body that matter to a move which is exactly, or almost, along or across them. (N, 3) unit vectors each."""
+
+    def __init__(self, faces: list[FaceGeometry]):
+        normals = _normals(faces)
+        self.normals = np.array(normals).reshape(-1, 3)  # see there
+        self.rulings = unique_directions(  # a path in a plane with one of these, parallel to it: the whole round face changes sides at once
+            _xyz(g.surface.Direction()) if g.type == GeomAbs_SurfaceOfExtrusion else g.axes()[2] for g in faces if g.type in (GeomAbs_Cylinder, GeomAbs_SurfaceOfExtrusion)
+        )
+        self.all = unique_directions([*normals, *_axes(faces)])
+
+
+def _axes(faces: list[FaceGeometry]) -> list[np.ndarray]:
+    found: list[np.ndarray] = []
+    for g in faces:
+        if g.type == GeomAbs_SurfaceOfExtrusion:
+            found.append(_xyz(g.surface.Direction()))
+        elif g.type == GeomAbs_SurfaceOfRevolution:
+            found.append(_xyz(g.surface.AxeOfRevolution().Direction()))
+        elif not g.is_plane:
+            found += list(g.axes())
+    return found
+
+
+def _normals(faces: list[FaceGeometry]) -> list[np.ndarray]:
     """Normals of flat faces, and of round faces along edges that run along their axis. When the path is parallel to such
     a face or edge, a whole face changes sides at once, or the silhouette runs along the whole edge."""
     found: list[np.ndarray] = []

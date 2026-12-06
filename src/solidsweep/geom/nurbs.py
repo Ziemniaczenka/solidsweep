@@ -1,12 +1,15 @@
 """OCCT curves as piecewise polynomials that numpy evaluates for many parameters at once."""
 
+from copy import copy
+
 import numpy as np
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.GeomAbs import GeomAbs_BezierCurve, GeomAbs_BSplineCurve, GeomAbs_C2, GeomAbs_Circle, GeomAbs_Ellipse
 from OCP.GeomAbs import GeomAbs_Hyperbola, GeomAbs_Line, GeomAbs_Parabola
-from OCP.Geom import Geom_TrimmedCurve
+from OCP.Geom import Geom_BSplineCurve, Geom_TrimmedCurve
 from OCP.GeomConvert import GeomConvert, GeomConvert_ApproxCurve
 from OCP.BRep import BRep_Tool
+from OCP.gp import gp_Pnt
 from scipy.interpolate import BSpline
 
 _EXACT = (GeomAbs_Line, GeomAbs_Circle, GeomAbs_Ellipse, GeomAbs_Hyperbola, GeomAbs_Parabola, GeomAbs_BezierCurve, GeomAbs_BSplineCurve)
@@ -34,10 +37,18 @@ class Curve:
         self.degree = spline.Degree()
         self.knots = np.array([spline.Knot(i) for i in range(1, spline.NbKnots() + 1)])
         self.multiplicity = np.array([spline.Multiplicity(i) for i in range(1, spline.NbKnots() + 1)])
-        poles = np.array([[p.X(), p.Y(), p.Z()] for p in map(spline.Pole, range(1, spline.NbPoles() + 1))])
-        weights = np.array([spline.Weight(i) for i in range(1, spline.NbPoles() + 1)])
-        homogeneous = np.hstack([poles * weights[:, None], weights[:, None]])
-        self._spline = BSpline(np.repeat(self.knots, self.multiplicity), homogeneous, self.degree)
+        self.poles = np.array([[p.X(), p.Y(), p.Z()] for p in map(spline.Pole, range(1, spline.NbPoles() + 1))])
+        self._weights = np.array([spline.Weight(i) for i in range(1, spline.NbPoles() + 1)])[:, None]
+        self._spline = BSpline(np.repeat(self.knots, self.multiplicity), np.hstack([self.poles * self._weights, self._weights]), self.degree)
+
+    def with_poles(self, poles: np.ndarray) -> "Curve":
+        """The same curve with other poles. It has nothing to do with the edge any more."""
+        new = copy(self)
+        new.poles, new.geom = poles, Geom_BSplineCurve.DownCast(self.geom.Copy()) if hasattr(Geom_BSplineCurve, "DownCast") else self.geom.Copy()
+        for i, p in enumerate(poles.tolist(), 1):
+            new.geom.SetPole(i, gp_Pnt(*p))
+        new._spline = BSpline(self._spline.t, np.hstack([poles * self._weights, self._weights]), self.degree)
+        return new
 
     def __call__(self, u: np.ndarray, derivatives: int = 0) -> list[np.ndarray]:
         """[point, first, second, third derivative] at u, as many as asked for. Each is (N, 3)."""

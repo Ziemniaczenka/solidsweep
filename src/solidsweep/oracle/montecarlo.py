@@ -10,7 +10,7 @@ from OCP.gp import gp_Pnt2d
 from OCP.IntTools import IntTools_FClass2d
 from OCP.TopAbs import TopAbs_FACE, TopAbs_IN
 
-from ..geom.measure import area
+from ..geom.measure import rough_area
 from ..geom.topo import unique
 from ..motion import Motion
 from .field import BodyField
@@ -72,7 +72,7 @@ def boundary_check(candidate: Solid, motion: Motion, body: Solid, n: int = 2000,
 def surface_points(solid: Solid, n: int, seed: int = 1) -> np.ndarray:
     """About n random points on the faces: by area, but at least 10 on each face."""
     rng, faces, found = np.random.default_rng(seed), unique(solid.wrapped, TopAbs_FACE), []
-    areas = [area(f) for f in faces]
+    areas = [rough_area(f) for f in faces]
     for face, size in zip(faces, areas):
         want = max(10, round(n * size / sum(areas)))
         surface, trim = BRepAdaptor_Surface(face), IntTools_FClass2d(face, 1e-9)

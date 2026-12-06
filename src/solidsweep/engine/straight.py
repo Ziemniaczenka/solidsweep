@@ -32,12 +32,14 @@ from ..debug import Dump
 from ..geom.measure import volume
 from ..geom.prepare import largest_tolerance, prepare
 from ..geom.sampling import FaceGeometry, interior_points
+from ..geom.snap import almost_parallel, snap
 from ..geom.split import SplitBody, SplitError, split_body, split_faces
 from ..geom.topo import ShapeMap, compound, explore, unique
 from ..geom.tracer import TraceError, cut_at_folds
 from ..oracle.field import BodyField
-from .assemble import Covered, cancel_pairs, first_correct, self_intersections, solid_from_faces, unify
+from .assemble import PointCheck, cancel_pairs, first_correct, self_intersections, solid_from_faces, unify
 from .boolean import fuse
+from .facing import Special
 from .result import OCCT_ERRORS, SweepError, SweepReport, SweepResult
 from .trimmer import cell_method
 from .walls import improve_wall, turn_plane
@@ -45,17 +47,22 @@ from .walls import improve_wall, turn_plane
 FLAT = 1e-9  # |normal . direction| below this: sliding
 
 
-def sweep_straight(body: Solid, vector: np.ndarray, tolerance: float, clean: bool, dump: Dump, method: str | None = None) -> SweepResult:
+def sweep_straight(
+    body: Solid, vector: np.ndarray, tolerance: float, clean: bool, report: SweepReport, dump: Dump, method: str | None = None, moved: float = 0.0
+) -> SweepResult:
     """Everything `body` covers when it moves by `vector`.
 
     method: "fuse" or "cells" uses only this way. None: first one, then the other
+    moved: how far `vector` already is from the real move, at most (mm)
     """
-    report = SweepReport(intervals=[(0.0, 1.0)], body_faces=len(unique(body.wrapped, TopAbs_FACE)))
+    report.intervals, report.body_faces = [(0.0, 1.0)], len(unique(body.wrapped, TopAbs_FACE))
     with report.timed("prepare"):
         solid = prepare(body)
-        vector = _snap(vector, solid, tolerance / 4)
+        special = Special([FaceGeometry(f) for f in unique(solid, TopAbs_FACE)]).all
+        vector = snap(vector, special, tolerance - moved)
         length = float(np.linalg.norm(vector))
         direction = vector / length
+        report.warn_if_almost_parallel(almost_parallel(direction, special))
         fuzzy = max(tolerance, largest_tolerance(solid))
         if fuzzy > tolerance:
             report.warnings.append(f"the body's own tolerance is {fuzzy:.2g} mm, larger than the one asked for")
@@ -74,36 +81,14 @@ def sweep_straight(body: Solid, vector: np.ndarray, tolerance: float, clean: boo
     candidates = (merged or plain).outside()
 
     with report.timed("validate"):
-        covered = StraightPointTest(body, vector)
+        points = PointCheck(StraightPointTest(body, vector), 10 * fuzzy, candidates)
     ways = []
     if method != "cells":
         ways += [_glue_and_fuse(p, fuzzy, report, dump) for p in (merged, plain) if p]
         ways.append(_glue_everything(merged or plain, report))
     if method != "fuse":
-        ways.append(_cells(split, merged or plain, covered, fuzzy, tolerance, report, dump))
-    return first_correct(ways, covered, 10 * fuzzy, candidates, clean, report, dump)
-
-
-def _snap(vector: np.ndarray, solid: TopoDS_Solid, limit: float) -> np.ndarray:
-    """Move exactly along or across the axes of the body if that changes the end by less than `limit`.
-
-    (0, 20, 1e-12) is what rounding makes of (0, 20, 0). But where silhouettes run almost along an edge, or almost
-    through a pole, they are hard to find.
-    """
-    axes = []
-    for face in unique(solid, TopAbs_FACE):
-        for axis in FaceGeometry(face).axes():
-            if not any(np.linalg.norm(np.cross(axis, a)) < 1e-9 for a in axes):
-                axes.append(axis)
-    for axis in axes:
-        along = (vector @ axis) * axis
-        if np.linalg.norm(vector - along) < limit:
-            return along
-    across = vector
-    for axis in axes:
-        if 0 < abs(across @ axis) < limit:
-            across = across - (across @ axis) * axis
-    return across if np.linalg.norm(across - vector) < limit else vector
+        ways.append(_cells(split, merged or plain, points, fuzzy, tolerance, report, dump))
+    return first_correct(ways, points, clean, report, dump)
 
 
 @dataclass
@@ -210,7 +195,7 @@ def _glue_everything(pieces: _Pieces, report: SweepReport) -> Iterator[TopoDS_Sh
         yield glued
 
 
-def _cells(split: SplitBody, pieces: _Pieces, covered: Covered, fuzzy: float, tolerance: float, report: SweepReport, dump: Dump) -> Iterator[TopoDS_Shape]:
+def _cells(split: SplitBody, pieces: _Pieces, points: PointCheck, fuzzy: float, tolerance: float, report: SweepReport, dump: Dump) -> Iterator[TopoDS_Shape]:
     """The cell method, first with walls that OCCT can intersect better."""
     direction = pieces.vector / np.linalg.norm(pieces.vector)
     with report.timed("split"):
@@ -222,7 +207,7 @@ def _cells(split: SplitBody, pieces: _Pieces, covered: Covered, fuzzy: float, to
     versions = [faces for p in ((better, pieces) if changed else (pieces,)) for faces in (p.outside(), ShapeMap(p.everything()).shapes)]
     for k, faces in enumerate(versions):
         dump(f"cells_{k}", faces)
-    yield from cell_method(versions, covered, fuzzy, report)
+    yield from cell_method(versions, points, fuzzy, report)
 
 
 def _facing(face: TopoDS_Face, direction: np.ndarray, length: float, tolerance: float) -> int:

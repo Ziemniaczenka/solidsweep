@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from time import perf_counter
 
+import numpy as np
 from build123d import Solid
 
 # what OCCT raises. In C++ they all are a Standard_Failure, but not in Python
@@ -31,6 +32,14 @@ class SweepReport:
     fallback_used: bool = False  # the result comes from the cell method (trimmer.py)
     warnings: list[str] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)  # seconds per stage
+
+    def warn_if_almost_parallel(self, angle: float) -> None:
+        """angle: radians, 0 if there is no reason to warn"""
+        if angle:
+            self.warnings.append(
+                f"the move is {np.degrees(angle):.2g} degrees off being exactly along or across a face or an axis of the body. "
+                "That's hard to compute. Make it exact if you can, or allow a larger tolerance: then the engine does"
+            )
 
     @contextmanager
     def timed(self, stage: str):

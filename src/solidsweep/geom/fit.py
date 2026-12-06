@@ -58,6 +58,8 @@ def fit_by_length(function: Callable[[np.ndarray], np.ndarray], x: np.ndarray, k
     samples x on. kinks: those x at which the curvature may jump. None if the curve has no length.
     """
     values = function(x)
+    if len(x) < 2:
+        return None
     while True:
         step = np.linalg.norm(np.diff(values[:, :3], axis=0), axis=1)
         keep = np.append(True, step > 1e-9)

@@ -66,31 +66,35 @@ class Sheet:
         return result
 
     def _nearest(self, target: np.ndarray, u: float, v: float) -> tuple[float, float]:
+        """Newton. With plain numbers: numpy takes 10 times as long for so few."""
+        (x, y, z), (u0, v0), (u1, v1) = target.tolist(), self._low.tolist(), self._high.tolist()
         p, du, dv, duu, dvv, duv = gp_Pnt(), gp_Vec(), gp_Vec(), gp_Vec(), gp_Vec(), gp_Vec()
-        best, best_at = np.inf, (u, v)
+        longest = 0.25 * min(u1 - u0, v1 - v0, 1e3)
+        best, best_at, idle = np.inf, (u, v), 0
         for _ in range(25):
-            for i, closed in enumerate(self._closed):  # stay on the surface
-                if not closed:
-                    if i == 0:
-                        u = min(max(u, self._low[0]), self._high[0])
-                    else:
-                        v = min(max(v, self._low[1]), self._high[1])
+            if not self._closed[0]:  # stay on the surface
+                u = min(max(u, u0), u1)
+            if not self._closed[1]:
+                v = min(max(v, v0), v1)
             self._adaptor.D2(u, v, p, du, dv, duu, dvv, duv)
-            off = np.array(_xyz(p)) - target
-            distance = float(off @ off)
+            off = gp_Vec(p.X() - x, p.Y() - y, p.Z() - z)
+            distance = off.SquareMagnitude()
+            idle = 0 if distance < best else idle + 1
             if distance < best - 1e-30:
                 best, best_at = distance, (u, v)
-            a, b = np.array(_xyz(du)), np.array(_xyz(dv))
-            g = np.array([off @ a, off @ b])
-            h = np.array([[a @ a + off @ np.array(_xyz(duu)), a @ b + off @ np.array(_xyz(duv))], [0.0, b @ b + off @ np.array(_xyz(dvv))]])
-            h[1, 0] = h[0, 1]
-            det = h[0, 0] * h[1, 1] - h[0, 1] ** 2
-            if det <= 1e-14 * (a @ a) * (b @ b) or h[0, 0] <= 0:  # too far away for second derivatives
-                h = np.array([[a @ a, a @ b], [a @ b, b @ b]]) + 1e-12 * np.eye(2) * max(a @ a, b @ b, 1e-300)
-            step = np.linalg.solve(h, g)
-            step *= min(1.0, 0.25 * min((self._high - self._low).min(), 1e3) / max(abs(step).max(), 1e-300))
-            u, v = u - step[0], v - step[1]
-            if abs(step[0]) * np.sqrt(a @ a) + abs(step[1]) * np.sqrt(b @ b) < 1e-13:
+            aa, bb, ab, ga, gb = du.SquareMagnitude(), dv.SquareMagnitude(), du.Dot(dv), off.Dot(du), off.Dot(dv)
+            h, k, m = aa + off.Dot(duu), bb + off.Dot(dvv), ab + off.Dot(duv)
+            if h * k - m * m <= 1e-14 * aa * bb or h <= 0:  # too far away for second derivatives
+                more = 1e-12 * max(aa, bb, 1e-300)
+                h, k, m = aa + more, bb + more, ab
+            det = h * k - m * m
+            if det == 0:
+                break
+            su, sv = (k * ga - m * gb) / det, (h * gb - m * ga) / det
+            share = min(1.0, longest / max(abs(su), abs(sv), 1e-300))
+            u, v = u - share * su, v - share * sv
+            moved = share * (abs(su) * aa**0.5 + abs(sv) * bb**0.5)
+            if moved < 1e-13 or idle > 1 and moved < 1e-11:  # rounding doesn't allow more
                 break
         return best_at
 

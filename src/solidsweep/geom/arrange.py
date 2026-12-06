@@ -22,6 +22,10 @@ class Loose:
     points: np.ndarray
 
 
+class AreaError(ValueError):
+    """The lines don't divide the surface into areas."""
+
+
 @dataclass
 class Area:
     """One connected area. The outer loop runs counterclockwise, the others, around holes, clockwise."""
@@ -38,13 +42,22 @@ class Area:
         long = np.argsort(-size)[:40]
         normal = np.stack([-d[long, 1], d[long, 0]], axis=1) / np.maximum(size[long], 1e-300)[:, None]
         extent = np.ptp(self.outlines[0], axis=0).max()
-        depth = extent * np.geomspace(1e-5, 0.5, 24)
-        candidates = ((a[long] + d[long] / 2)[:, None] + depth[:, None] * normal[:, None]).reshape(-1, 2)
-        candidates = np.vstack([candidates, self.outlines[0][:-1].mean(axis=0)])
-        candidates = candidates[self.contains(candidates)]
+        depth = extent * np.geomspace(0.5, 1e-8, 36)
+        candidates = (a[long] + d[long] / 2) + depth[:, None, None] * normal  # (depth, edge, 2)
+        candidates = np.vstack([self.outlines[0][:-1].mean(axis=0), candidates.reshape(-1, 2)])
+        depth = np.concatenate([[np.inf], np.repeat(depth, len(long))])
+        inside = self.contains(candidates)
+        candidates, depth = candidates[inside], depth[inside]
         if not len(candidates):
-            raise ValueError("an area without an inside")
-        return candidates[_distance(candidates, a, d).argmax()]
+            raise AreaError("an area without an inside")
+        best, found = 0.0, candidates[0]
+        for k in range(0, len(candidates), 40):  # the deepest first. None is farther from the border than its depth
+            if depth[k] <= best:
+                break
+            distance = _distance(candidates[k : k + 40], a, d)
+            if distance.max() > best:
+                best, found = distance.max(), candidates[k + int(distance.argmax())]
+        return found
 
     def contains(self, p: np.ndarray) -> np.ndarray:
         inside = np.zeros(len(p), bool)

@@ -10,109 +10,22 @@ and with w the curves and surfaces stay exact.
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
-from OCP.BRepAdaptor import BRepAdaptor_Curve
-from OCP.Geom import Geom_BSplineCurve, Geom_Circle, Geom_Curve, Geom_Line
-from OCP.GeomAbs import GeomAbs_Circle
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 
 from ..geom.fit import sign_changes
-from ..geom.nurbs import Curve
+from ..geom.snap import snap
 from ..geom.weld import CLOSE
 from ..motion.frames import CORNER, Track
 from ..motion.gizmo import GizmoMotion
+from .pieces import STRAIGHT, Bent, PathPlane, Piece, Straight, exact_pieces
 
-STRAIGHT = 1e-10  # radians: a slab that turns less is straight
+if TYPE_CHECKING:
+    from .facing import Special
+
 LARGEST_TURN = np.radians(100)  # per slab
 TINY = 1e-6  # mm: turning that moves silhouettes less than this on the body doesn't count. Splines have such ripples
-
-
-class Straight:
-    """A straight piece of the path. Can do the same as a PathPiece."""
-
-    kind = "line"
-
-    def __init__(self, start: np.ndarray, end: np.ndarray):
-        self.first, self.last = 0.0, float(np.linalg.norm(end - start))
-        self.length, self._at, self._along = self.last, start, (end - start) / self.last
-        self.geom: Geom_Curve = Geom_Line(gp_Pnt(*start.tolist()), gp_Dir(*self._along.tolist()))
-
-    def __call__(self, w: np.ndarray, derivatives: int = 0) -> list[np.ndarray]:
-        w = np.asarray(w, float)
-        zero = np.zeros((*w.shape, 3))
-        return [self._at + w[..., None] * self._along, zero + self._along, zero][: derivatives + 1]
-
-    def knots(self) -> np.ndarray:
-        return np.empty(0)
-
-
-class PathPiece:
-    """A smooth piece of the path in the direction of travel that isn't straight, moved into the path's plane."""
-
-    def __init__(self, curve: Curve, first: float, last: float, flatten: "_Flatten"):
-        adaptor = BRepAdaptor_Curve(curve.edge)
-        self.kind = "other"
-        self.geom: Geom_Curve
-        if adaptor.GetType() == GeomAbs_Circle:
-            circle = adaptor.Circle()
-            self.kind, self.radius = "circle", circle.Radius()
-            position = circle.Position()
-            z = np.array([position.Direction().X(), position.Direction().Y(), position.Direction().Z()])
-            self.spin = float(np.sign(z @ flatten.normal)) * (-1 if curve.backwards else 1)  # +1: turns left around the normal
-            center = circle.Location()
-            self.center = flatten(np.array([[center.X(), center.Y(), center.Z()]]))[0]
-            x = flatten(curve(np.array([first]))[0])[0] - self.center  # the angle starts where the path does
-            self._x = x / np.linalg.norm(x)
-            self._y = self.spin * np.cross(flatten.normal, self._x)
-            self.first, self.last = 0.0, adaptor.LastParameter() - adaptor.FirstParameter()
-            axes = gp_Ax2(gp_Pnt(*self.center.tolist()), gp_Dir(*(self.spin * flatten.normal).tolist()), gp_Dir(*self._x.tolist()))
-            self.geom = Geom_Circle(axes, self.radius)
-        else:
-            self._curve, self.first, self.last = curve, first, last
-            self._flatten = flatten
-            spline = Geom_BSplineCurve.DownCast(curve.geom.Copy()) if hasattr(Geom_BSplineCurve, "DownCast") else curve.geom.Copy()
-            for i in range(1, spline.NbPoles() + 1):
-                p = spline.Pole(i)
-                spline.SetPole(i, gp_Pnt(*flatten(np.array([[p.X(), p.Y(), p.Z()]]))[0].tolist()))
-            self.geom = spline
-        self.length = float(np.linalg.norm(np.diff(self(np.linspace(self.first, self.last, 257))[0], axis=0), axis=1).sum())
-
-    def __call__(self, w: np.ndarray, derivatives: int = 0) -> list[np.ndarray]:
-        """Point and derivatives at w, each (N, 3)."""
-        w = np.asarray(w, float)
-        if self.kind == "circle":
-            c, s = np.cos(w)[..., None], np.sin(w)[..., None]
-            out = self.radius * (c * self._x + s * self._y)
-            return [self.center + out, self.radius * (c * self._y - s * self._x), -out][: derivatives + 1]
-        values = self._curve(w, derivatives)
-        return [self._flatten(values[0]), *(self._flatten.direction(v) for v in values[1:])]
-
-    def knots(self) -> np.ndarray:
-        """Where the curve is less than infinitely smooth."""
-        if self.kind != "other":
-            return np.empty(0)
-        return self._curve.knots[(self._curve.knots > self.first) & (self._curve.knots < self.last)]
-
-
-class _Flatten:
-    """Moves a path that is planar up to rounding exactly into its plane."""
-
-    def __init__(self, origin: np.ndarray, normal: np.ndarray):
-        self.origin, self.normal = origin, normal
-
-    def __call__(self, points: np.ndarray) -> np.ndarray:
-        return points - ((points - self.origin) @ self.normal)[..., None] * self.normal
-
-    def direction(self, v: np.ndarray) -> np.ndarray:
-        return v - (v @ self.normal)[..., None] * self.normal
-
-    def piece(self, curve: Curve, first: float, last: float) -> Straight | PathPiece:
-        tangents = self.direction(curve(np.linspace(first, last, 65), 1)[1])
-        tangents /= np.linalg.norm(tangents, axis=1, keepdims=True)
-        if np.linalg.norm(np.cross(tangents, tangents[0]), axis=1).max() < STRAIGHT:
-            return Straight(*self(curve(np.array([first, last]))[0]))
-        return PathPiece(curve, first, last, self)
 
 
 @dataclass
@@ -120,7 +33,7 @@ class Slab:
     """A stretch of one path piece, from w = first to last, on which the direction turns one way."""
 
     route: "Route"
-    piece: Straight | PathPiece
+    piece: Piece
     first: float
     last: float
     phi0: float  # direction at the start, radians. Continuous from slab to slab, except at corners
@@ -188,35 +101,36 @@ class Slab:
 class Route:
     """The slabs of a planar path, one after the other."""
 
-    def __init__(self, motion: GizmoMotion, axes: Iterable[np.ndarray] = (), tolerance: float = 1e-4, normals: Iterable[np.ndarray] = (), size: float = 100.0, finely: bool = False):
-        """axes: unit vectors of the body. The plane of the path is aligned with one of them if it nearly is already.
-        normals: see special_normals(). Slabs better don't end almost where the path is parallel to such a face or edge
+    def __init__(self, motion: GizmoMotion, special: "Special", tolerance: float = 1e-4, size: float = 100.0, finely: bool = False):
+        """special: directions of the body. The plane of the path, and the path where a piece starts or ends, are exactly along
+            or across them if they nearly are already. And slabs end where the path is parallel to a face, or far from there
         size: of the body (mm)
         finely: end a slab wherever a spline is less smooth, and where it bends most or least"""
         track: Track = motion.track
         self.origin = track.evaluate(np.zeros(1), np.zeros(1, int))[0][0]
-        pieces = [(p, p.curve(np.linspace(p.u0, p.u1, 257), 1)) for p in track.pieces]
-        tangents = np.vstack([d / np.linalg.norm(d, axis=1, keepdims=True) for _, (_, d) in pieces])
-        points = np.vstack([x for _, (x, _) in pieces])
-        self.normal = np.linalg.svd(tangents)[2][2] if len(tangents) > 2 else None
+        samples = [p.curve(np.linspace(p.u0, p.u1, 257), 1) for p in track.pieces]
+        points, tangents = np.vstack([x for x, _ in samples]), np.vstack([d / np.linalg.norm(d, axis=1, keepdims=True) for _, d in samples])
         reach = max(np.linalg.norm(points - self.origin, axis=1).max(), track.length / 10)
-        for axis in axes:
-            if np.linalg.norm(np.cross(axis, self.normal)) * reach < tolerance / 4:
-                self.normal = axis * np.sign(axis @ self.normal)
+        drawn = np.linalg.svd(tangents)[2][2]
+        off = lambda normal: float(abs((points - self.origin) @ normal).max())
+        for normal in (snap(reach * drawn, special.all, tolerance), drawn):
+            self.normal = normal / np.linalg.norm(normal)
+            if off(self.normal) <= tolerance:
                 break
         self.normal = self.normal * (np.sign(self.normal[abs(self.normal).argmax()]) or 1)
-        self.planar = bool(abs((points - self.origin) @ self.normal).max() < tolerance / 4)
+        self.planar = off(self.normal) <= tolerance
         if not self.planar:
             return
-        flatten = _Flatten(self.origin, self.normal)
-        self.x = flatten.direction(tangents[:1])[0]
-        self.x /= np.linalg.norm(self.x)
-        self.y = np.cross(self.normal, self.x)
-        avoid = [float(self.angle_of(n)) + np.pi / 2 for n in normals if np.linalg.norm(np.cross(n, self.normal)) > 1e-6]
+        plane = PathPlane(self.origin, self.normal, tangents[0])
+        self.x, self.y, self.angle_of, self.vector = plane.x, plane.y, plane.angle_of, plane.vector
+        across = lambda directions: [float(self.angle_of(d)) + np.pi / 2 for d in directions if np.linalg.norm(np.cross(d, self.normal)) > 1e-6]
+        along = lambda directions: [float(self.angle_of(d)) for d in directions if abs(d @ self.normal) < 1e-9]
+        avoid = np.array([*across(special.normals), *along(special.rulings)])
         self.slabs: list[Slab] = []
         self._tiny, self._flat, self.finely = TINY / size, tolerance / 10, finely
-        for p, _ in pieces:
-            self._add(flatten.piece(p.curve, p.u0, p.u1), avoid)
+        pieces, self.moved = exact_pieces(track.pieces, plane, np.array([*avoid, *along(special.all), *across(special.all)]), max(float(np.sqrt(tolerance**2 - off(self.normal) ** 2)) - self._flat, 0.0))
+        for piece in pieces:
+            self._add(piece, avoid)
         for a, b in zip(self.slabs, self.slabs[1:]):  # small steps of the angle at a joint without a corner
             if abs(b.phi0 - a.phi1) < CORNER and a.straight != b.straight:
                 straight, other = (a, b) if a.straight else (b, a)
@@ -229,13 +143,6 @@ class Route:
             for end in (1, 0):
                 if self._is_end(k + end):
                     self._straighten(k, end, avoid)
-
-    def angle_of(self, v: np.ndarray) -> np.ndarray:
-        """Direction of vectors, seen in the plane of the path."""
-        return np.arctan2(v @ self.y, v @ self.x)
-
-    def vector(self, angle: float) -> np.ndarray:
-        return np.cos(angle) * self.x + np.sin(angle) * self.y
 
     def _is_end(self, k: int) -> bool:
         """Does the path end between slab k - 1 and k, or have a corner there?"""
@@ -271,7 +178,7 @@ class Route:
             parts.append(Slab(self, tail, tail.first, tail.last, phi, phi))
         self.slabs[k : k + 1] = parts if end else parts[::-1]
 
-    def _add(self, piece: Straight | PathPiece, avoid: Iterable[float]) -> None:
+    def _add(self, piece: Piece, avoid: Iterable[float]) -> None:
         near = np.geomspace(1e-9, 1e-3, 25)
         shares = np.concatenate([[0], near, np.linspace(0, 1, 513)[1:-1], 1 - near[::-1], [1]])
         w = np.unique(np.concatenate([piece.first + shares * (piece.last - piece.first), piece.knots()]))
@@ -291,7 +198,7 @@ class Route:
             angles = [start, *cuts, end]
             self.slabs += [Slab(self, piece, *times, *directions) for times, directions in zip(zip(at, at[1:]), zip(angles, angles[1:]))]
 
-    def _runs(self, piece: PathPiece, w: np.ndarray, phi: np.ndarray) -> list[tuple[float, float, float, float]]:
+    def _runs(self, piece: Bent, w: np.ndarray, phi: np.ndarray) -> list[tuple[float, float, float, float]]:
         """Parts of a spline that turn one way, or practically not at all -> (first, last, direction there, and there)."""
         angle = lambda x: float((v := self.angle_of(piece(np.array([x]), 1)[1])[0]) + 2 * np.pi * np.round((np.interp(x, w, phi) - v) / (2 * np.pi)))
         marks = [piece.first, *self._inflections(piece, w), piece.last]
@@ -333,7 +240,7 @@ class Route:
         count = int(np.ceil(abs(end - start) / LARGEST_TURN))
         if count < 2:
             return []
-        avoid, step, cuts = np.array(sorted(avoid)), (end - start) / count, []
+        step, cuts = (end - start) / count, []
         for k in range(1, count):
             options = start + step * (k + np.linspace(-0.12, 0.12, 49))
             if len(avoid):
@@ -344,7 +251,7 @@ class Route:
             cuts.append(float(options[0]))
         return cuts
 
-    def _special(self, piece: PathPiece) -> list[float]:
+    def _special(self, piece: Bent) -> list[float]:
         """Knots, and where the curvature has a maximum or minimum."""
         knots = piece.knots().tolist()
 
@@ -356,7 +263,7 @@ class Route:
         marks = [piece.first, *knots, piece.last]
         return knots + [x for a, b in zip(marks, marks[1:]) for x in sign_changes(change, a, b, 33)]
 
-    def _inflections(self, piece: PathPiece, w: np.ndarray) -> list[float]:
+    def _inflections(self, piece: Bent, w: np.ndarray) -> list[float]:
         """Where a spline stops turning left and starts turning right, or the other way."""
 
         def bend(x):

@@ -18,7 +18,7 @@ from solidsweep import LinearMotion, PathMotion, SweepError, SweepOrientation, s
 from solidsweep.engine.assemble import self_intersections
 from solidsweep.engine.covers import PathPointTest
 from solidsweep.engine.curved import Boundary, _FoldsOnSpline
-from solidsweep.engine.facing import special_normals
+from solidsweep.engine.facing import Special
 from solidsweep.engine.route import Route
 from solidsweep.geom.arrange import Loose, areas
 from solidsweep.geom.measure import volume
@@ -43,8 +43,7 @@ def sweep(body, path, **options):
 
 def sizes(body):
     """What Route needs to know about a body."""
-    faces = [FaceGeometry(f) for f in unique(body.wrapped, TopAbs_FACE)]
-    return [a for f in faces for a in f.axes()], 1e-4, special_normals(faces), body.bounding_box().diagonal
+    return Special([FaceGeometry(f) for f in unique(body.wrapped, TopAbs_FACE)]), 1e-4, body.bounding_box().diagonal
 
 
 # --- T-F1 to T-F3: the volume is known, as long as the path bends less than the body
@@ -122,6 +121,7 @@ def sharp_bend():
         pytest.param(lambda: Torus(7, 3).solid(), fx.tight_arc, id="torus", marks=slow),
         pytest.param(lambda: Cylinder(12, 5).solid(), sharp_bend, id="cylinder on a spline", marks=slow),
         pytest.param(fx.filleted_box, sharp_bend, id="fillets on a spline", marks=slow),
+        pytest.param(fx.torus, fx.planar_spline, id="torus on a spline: OCCT counted its volume forever", marks=slow),
     ],
 )
 def test_more_folds(make, path):
@@ -274,7 +274,9 @@ def test_boundary_closes(body, path):
     assert found.folds or all(BRepCheck_Analyzer(f).IsValid() for f in found.faces)
     uses = faces_per_edge(found)
     assert found.weld.largest_gap < 1e-5
-    assert len(uses) < 12 * len(unique(prepare(fx.BODIES[body]()), TopAbs_FACE)) * (len(found.route.slabs) + 1)  # rounding once cut a ring into 463 pieces
+    # an edge of the body is there once per level, and draws about one more line per slab: 1.0 to 2.2 in all cases here.
+    # Rounding once cut the ring on the polyline into 954 edges, that is 19.9
+    assert len(uses) < 2.5 * len(found.body.edges) * len(found.levels)
 
 
 def faces_per_edge(found):

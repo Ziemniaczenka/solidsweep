@@ -9,10 +9,14 @@ import numpy as np
 from build123d import *
 from OCP.BRep import BRep_Tool
 from OCP.BRepCheck import BRepCheck_Analyzer
-
+from OCP.BRepGProp import BRepGProp
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.GProp import GProp_GProps
 from OCP.TopAbs import TopAbs_SHELL
 
-from solidsweep.geom.measure import volume
+from solidsweep.engine.assemble import GAP
+from solidsweep.geom.measure import rough_volume
+from solidsweep.geom.prepare import largest_tolerance
 from solidsweep.geom.topo import explore
 from solidsweep.motion import Motion
 from solidsweep.oracle import SweptOracle, boundary_check, mc_compare
@@ -30,6 +34,7 @@ def assert_valid_solid(shape) -> Solid:
     for shell in explore(solid.wrapped, TopAbs_SHELL):
         assert BRep_Tool.IsClosed_s(shell), "open shell"
     assert solid.volume > 0, f"volume {solid.volume}"
+    assert (gap := largest_tolerance(solid.wrapped)) < GAP, f"a tolerance of {gap:.2g} mm"  # it can hide any gap
     return solid
 
 
@@ -38,8 +43,16 @@ def assert_covers(solid: Solid, body: Solid, motion: Motion, points: int | None 
     oracle = SweptOracle(body, motion)
     found = mc_compare(solid, motion, body, points or POINTS, TOLERANCE, oracle=oracle)
     assert len(found.missed) == len(found.too_much) == 0
-    assert abs(volume(solid.wrapped) - found.volume) < 3 * found.sigma
+    assert abs(rough_volume(solid.wrapped)[0] - found.volume) < 3 * found.sigma
     assert boundary_check(solid, motion, body, ON_SURFACE, oracle=oracle).max() < 2 * TOLERANCE
+
+
+def mesh_volume(shape) -> float:
+    """Of a fine mesh. A bit too small, but always by the same amount: for comparing two results with folds. See geom/measure.py"""
+    BRepMesh_IncrementalMesh(shape, 0.02, False, 0.02, True)
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, props, True, False, True)
+    return props.Mass()
 
 
 # --- bodies

@@ -27,9 +27,10 @@ The result has real faces (planes, cylinders, splines...), not a stack of copies
 | Adding the result to a `BuildPart` by itself | planned: use `add()` for now |
 
 - **Every result is checked:** valid, closed, doesn't cross itself, and right at 1,000 to 20,000 test points. If nothing passes you get a `SweepError` instead of a doubtful solid.
-- **How often it works:** 237 of 240 random straight moves of 15 test bodies gave a result. Compared with the definition of the swept volume, none of them was more than 0.0001 mm off. The 3 others, with two lofts and a complete ring, raised a `SweepError`. Changing the direction a little can help.
-- **The hardest cases** are paths that run *almost* along a face or edge. 166 of 168 arcs that start or end 0.000001° to 2° off such a direction gave a correct result, with 7 test bodies, most of them with fillets. 2 raised a `SweepError`. For straight moves that miss an axis by 0.0001° to 10° it was 135 of 144: all of those with a filleted box, but not all with a slot or a ring with fillets.
-- **How long it takes:** 1 to 4 s for simple bodies and straight moves, 2 to 10 s on curved paths, 10 to 30 s for a part with 79 faces, up to a few minutes for difficult moves. Most of that is the checking.
+- **How often it works:** 236 of 240 random straight moves of 15 test bodies gave a result. Compared with the definition of the swept volume, none of them was more than 0.0001 mm off. The 4 others, with two freeform bodies and a complete ring, raised a `SweepError`. Changing the direction a little can help.
+- **The hardest cases** are paths that run *almost* along a face or edge. 166 of 168 arcs that start or end 0.000001° to 2° off such a direction gave a correct result, with 7 test bodies, most of them with fillets. 2 raised a `SweepError`. For straight moves that miss an axis by 0.0001° to 10° it was 134 of 144: all of those with a filleted box, but not all with a slot or a ring with fillets.
+- **Rounding doesn't matter:** a move that is almost along or across a face or an axis of the body becomes exactly that, if no point moves by more than the tolerance. (0.000000000001, 20, 0) is treated like (0, 20, 0).
+- **How long it takes:** 1 to 4 s for simple bodies and straight moves, 2 to 10 s on curved paths, 10 to 30 s for a part with 79 faces, a minute or two for difficult moves. Most of that is the checking. If the engine can't do a move, it mostly says so within one and a half minutes.
 
 ### Limits on curved paths
 
@@ -37,7 +38,7 @@ These raise a `SweepError`:
 
 - freeform faces while the path is curved (lofts, for example). Fillets around a hole are tori, and work only if the hole is perpendicular to the plane of the path. Straight parts of a path have no such limit
 - a ball that is larger than the bend radius of a spline. On an arc it works
-- some parts with very small fillets in concave places. A slightly different path can help
+- some parts with small notches or chamfers that the path starts exactly along, or that are bent less than the path. The error says where. A slightly different path can help
 
 The version is 0.x: names and arguments can still change.
 
@@ -78,7 +79,7 @@ python -m venv .venv
 .venv\Scripts\activate            (Linux, macOS: source .venv/bin/activate)
 pip install -e ".[test,examples]"
 pytest                            about 5 minutes, for daily work
-pytest --slow                     everything, with 20 times as many test points: about an hour
+pytest --slow                     everything, with 20 times as many test points: one to two hours
 ```
 
 The tests compare each result with the definition of the swept volume. That code (`solidsweep/oracle`) doesn't use the engine that builds the solids. They only share the motion and the evaluation of points and normals on faces.

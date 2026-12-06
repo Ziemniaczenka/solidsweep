@@ -26,15 +26,16 @@ from ..debug import Dump
 from ..geom.fit import fit_by_length, sign_changes
 from ..geom.prepare import largest_tolerance, prepare
 from ..geom.sampling import FaceGeometry, interior_points, points_in_sliver
+from ..geom.snap import almost_parallel
 from ..geom.split import SplitBody, SplitError, split_faces
 from ..geom.topo import unique
 from ..geom.tracer import CurveEnd, TracedCurve, TraceError, _cut_curve, trace
 from ..geom.weld import CLOSE, Use, Weld
 from ..motion.gizmo import GizmoMotion
-from .assemble import first_correct, solid_from_faces
+from .assemble import PointCheck, first_correct, solid_from_faces
 from .covers import PathPointTest
 from .envelope import FIT, NOISE, bends_less, curve_of, envelopes, flips, strip, turning_point
-from .facing import MovingBody, MovingEdge, MovingFace, _Side, special_normals
+from .facing import MovingBody, MovingEdge, MovingFace, Special, _Side
 from .result import SweepError, SweepReport, SweepResult
 from .route import Route, Slab
 from .straight import sweep_straight
@@ -71,30 +72,31 @@ class _Level:
         return self.split.marks[self.split.edges.find(edge.shape)]
 
 
-def sweep_along(body: Solid, motion: GizmoMotion, tolerance: float, clean: bool, dump: Dump, method: str | None = None) -> SweepResult:
+def sweep_along(body: Solid, motion: GizmoMotion, tolerance: float, clean: bool, report: SweepReport, dump: Dump, method: str | None = None) -> SweepResult:
     """Everything `body` covers on a planar path, without turning.
 
     method: "fuse" only glues the faces of the boundary together, "cells" only uses the cell method. None: one, then the other
     """
-    if (vector := _straight(motion, tolerance / 2)) is not None:
-        return sweep_straight(body, vector, tolerance, clean, dump, method)
-    report = SweepReport(body_faces=len(unique(body.wrapped, TopAbs_FACE)))
+    if (straight := _straight(motion, tolerance / 2)) is not None:
+        return sweep_straight(body, straight[0], tolerance, clean, report, dump, method, moved=straight[1])
+    report.body_faces = len(unique(body.wrapped, TopAbs_FACE))
     with report.timed("prepare"):
         solid = prepare(body)
-        faces = [FaceGeometry(f) for f in unique(solid, TopAbs_FACE)]
-        axes, normals, size = [a for f in faces for a in f.axes()], special_normals(faces), body.bounding_box().diagonal
-        route = Route(motion, axes, tolerance, normals, size)
+        special, size = Special([FaceGeometry(f) for f in unique(solid, TopAbs_FACE)]), body.bounding_box().diagonal
+        route = Route(motion, special, tolerance, size)
         fuzzy = max(tolerance, largest_tolerance(solid))
         if fuzzy > tolerance:
             report.warnings.append(f"the body's own tolerance is {fuzzy:.2g} mm, larger than the one asked for")
     if not route.planar:
         raise NotImplementedError("a path has to lie in a plane for now")
+    ends = [route.vector(angle) for s in route.slabs for angle in (s.phi0, s.phi1)]
+    report.warn_if_almost_parallel(max(almost_parallel(d, special.all) for d in (route.normal, *ends)))
     dump("body", solid)
     with report.timed("boundary"):
         try:
             boundary = Boundary(solid, route)
         except _FoldsOnSpline:
-            route = Route(motion, axes, tolerance, normals, size, finely=True)
+            route = Route(motion, special, tolerance, size, finely=True)
             boundary = Boundary(solid, route)
     report.intervals = [(s.first, s.last) for s in route.slabs]
     report.pieces, report.fit_error = len(boundary.faces), boundary.weld.largest_gap
@@ -102,25 +104,25 @@ def sweep_along(body: Solid, motion: GizmoMotion, tolerance: float, clean: bool,
     dump("outside", outside)
     dump("hidden", [f for f, real in zip(boundary.faces, boundary.real) if not real])
     with report.timed("validate"):
-        covered = PathPointTest(Solid(solid), route)
+        points = PointCheck(PathPointTest(Solid(solid), route), 10 * fuzzy, outside)
     ways = []
     if method != "cells":
         ways.append(_glue(boundary, report))
     if method != "fuse":
         # first without the faces that can't be outside
-        ways.append(cell_method([outside, boundary.faces] if len(outside) < len(boundary.faces) else [outside], covered, fuzzy, report))
-    return first_correct(ways, covered, 10 * fuzzy, outside, clean, report, dump)
+        ways.append(cell_method([outside, boundary.faces] if len(outside) < len(boundary.faces) else [outside], points, fuzzy, report))
+    return first_correct(ways, points, clean, report, dump)
 
 
-def _straight(motion: GizmoMotion, limit: float) -> np.ndarray | None:
-    """The whole move, if the path is never further than `limit` from a straight line."""
+def _straight(motion: GizmoMotion, limit: float) -> tuple[np.ndarray, float] | None:
+    """The whole move, if the path is never further than `limit` from a straight line, and how far it is."""
     points = motion.poses(np.linspace(0, 1, 513))[1]
     length = np.linalg.norm(points[-1])
     if length < limit:
         return None
     along = points @ points[-1] / length
     beside = np.linalg.norm(points - along[:, None] * points[-1] / length, axis=1)
-    return points[-1] if beside.max() < limit and (np.diff(along) > 0).all() else None
+    return (points[-1], float(beside.max())) if beside.max() < limit and (np.diff(along) > 0).all() else None
 
 
 def _glue(boundary: "Boundary", report: SweepReport) -> Iterator[TopoDS_Shape]:

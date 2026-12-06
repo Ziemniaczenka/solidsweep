@@ -12,6 +12,8 @@ import OCP.collections as oc
 from OCP.BinTools import BinTools
 from OCP.BOPAlgo import BOPAlgo_Builder, BOPAlgo_MakerVolume
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Check, BRepAlgoAPI_Fuse
+from OCP.BRepGProp import BRepGProp
+from OCP.GProp import GProp_GProps
 from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
 
 
@@ -71,6 +73,13 @@ def check(shapes: list[TopoDS_Shape]) -> str:
     return " ".join(str(r.GetCheckStatus()).rsplit(".", 1)[-1].split(":")[0].replace("BOPAlgo_", "") for r in operation.Result()) or "unknown"
 
 
+def volume(shapes: list[TopoDS_Shape]) -> str:
+    """See geom/measure.py."""
+    props = GProp_GProps()
+    BRepGProp.VolumePropertiesGK_s(shapes[0], props, 1e-7, True, True)
+    return repr(props.Mass())
+
+
 def main() -> None:
     nowhere = open(os.devnull, "w")
     for line in sys.stdin:
@@ -79,8 +88,8 @@ def main() -> None:
         try:
             shapes = TopoDS_Shape()
             BinTools.Read_s(shapes, source)
-            if name == "check":
-                answer = "ok " + check(_parts(shapes))
+            if name in ("check", "volume"):
+                answer = "ok " + {"check": check, "volume": volume}[name](_parts(shapes))
             else:
                 result = {"fuse": fuse, "cells": cells, "split": split}[name](_parts(shapes), float(fuzzy))
                 answer = "the Boolean failed" if result is None else "ok"

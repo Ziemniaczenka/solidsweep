@@ -2,9 +2,11 @@
 
 from pathlib import Path
 
+import numpy as np
 from build123d import Solid
 
 from ..debug import Dump
+from ..geom.arrange import AreaError
 from ..geom.split import SplitError
 from ..geom.tracer import TraceError
 from ..motion import Motion, MotionKind
@@ -35,12 +37,15 @@ def swept_volume(
         raise ValueError(f'method must be "fuse", "cells" or None, not {method!r}')
     if motion.kind not in (MotionKind.STRAIGHT, MotionKind.TRANSLATION):
         raise NotImplementedError("only moves without rotation work for now")
+    report = SweepReport()
     try:
         if motion.kind == MotionKind.TRANSLATION:
-            return sweep_along(body, motion, tolerance, clean, Dump(debug), method)
-        return sweep_straight(body, motion.poses([1.0])[1][0], tolerance, clean, Dump(debug), method)
-    except (TraceError, SplitError, *OCCT_ERRORS) as problem:
-        raise SweepError(f"no correct solid found. {type(problem).__name__}: {problem}") from problem
+            return sweep_along(body, motion, tolerance, clean, report, Dump(debug), method)
+        return sweep_straight(body, motion.poses([1.0])[1][0], tolerance, clean, report, Dump(debug), method)
+    except SweepError as problem:
+        raise (SweepError("\n  ".join([str(problem), *report.warnings])) if report.warnings else problem) from problem.__cause__
+    except (TraceError, SplitError, AreaError, np.linalg.LinAlgError, *OCCT_ERRORS) as problem:
+        raise SweepError("\n  ".join([f"no correct solid found. {type(problem).__name__}: {problem}", *report.warnings])) from problem
 
 
 __all__ = ["SweepError", "SweepReport", "SweepResult", "swept_volume"]

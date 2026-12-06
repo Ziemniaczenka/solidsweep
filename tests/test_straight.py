@@ -6,10 +6,13 @@ import fixtures as fx
 import numpy as np
 import pytest
 from build123d import *
-from OCP.TopAbs import TopAbs_FACE
+from OCP.BRep import BRep_Builder
+from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
+from OCP.TopoDS import TopoDS
 
 from solidsweep import LinearMotion, SweepError, solid_sweep, swept_volume
-from solidsweep.engine.assemble import cancel_pairs, problem_with, self_intersections, solid_from_faces
+from solidsweep.engine.assemble import PointCheck, cancel_pairs, problem_with, self_intersections, solid_from_faces
 from solidsweep.engine.boolean import fuse
 from solidsweep.engine.straight import StraightPointTest
 from solidsweep.geom.measure import volume
@@ -218,15 +221,30 @@ def test_crossing_shell_is_rejected():
     prism = BRepPrimAPI_MakePrism(compound(front), gp_Vec(5, 0, 0), False, True).Shape()
     glued = solid_from_faces(cancel_pairs([*faces, *(f.wrapped for s in Compound(prism).solids() for f in s.faces())]))
     assert BRepCheck_Analyzer(glued).IsValid()
-    assert "SelfIntersect" in problem_with(glued, StraightPointTest(body, np.array([5.0, 0, 0])), 1e-3)
+    assert "SelfIntersect" in problem_with(glued, PointCheck(StraightPointTest(body, np.array([5.0, 0, 0])), 1e-3))
 
 
 def test_wrong_shape_is_rejected():
-    covered = StraightPointTest(fx.box(), np.array([10.0, 0, 0]))
+    points = PointCheck(StraightPointTest(fx.box(), np.array([10.0, 0, 0])), 1e-3)
     right, short, long = ((Pos(x / 2, 0, 0) * Box(20 + x, 10, 5)).solid().wrapped for x in (10, 9.9, 10.1))
-    assert problem_with(right, covered, 1e-3) is None
-    assert "missing" in problem_with(short, covered, 1e-3)
-    assert "too much" in problem_with(long, covered, 1e-3)
+    assert problem_with(right, points) is None
+    assert "missing" in problem_with(short, points)
+    assert "too much" in problem_with(long, points)
+
+
+def test_a_solid_with_a_huge_tolerance_is_rejected():
+    """A Boolean once closed a gap of 1.8 mm by giving a vertex that tolerance. The volume was 66 mm3 wrong, and BRepCheck found nothing."""
+    points = PointCheck(StraightPointTest(Box(10, 10, 5).solid(), np.array([10.0, 0, 0])), 1e-3)
+    shape = (Pos(5, 0, 0) * Box(20, 10, 5)).solid().wrapped
+    assert problem_with(shape, points) is None
+    vertices = [TopoDS.Vertex(v) for v in unique(shape, TopAbs_VERTEX)]
+    for v in vertices:
+        BRep_Builder().UpdateVertex(v, 0.01)  # that happens where faces touch at a very flat angle, and is harmless
+    assert problem_with(shape, points) is None
+    BRep_Builder().UpdateEdge(TopoDS.Edge(unique(shape, TopAbs_EDGE)[0]), 0.004)  # but not along a whole edge
+    assert BRepCheck_Analyzer(shape).IsValid() and "a gap of 0.004 mm" in problem_with(shape, points)
+    BRep_Builder().UpdateVertex(vertices[0], 1.8)
+    assert BRepCheck_Analyzer(shape).IsValid() and "a gap of 1.8 mm" in problem_with(shape, points)
 
 
 def test_a_boolean_that_takes_too_long_is_stopped():

@@ -3,14 +3,15 @@
 import numpy as np
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
+from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.ElSLib import ElSLib
 from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Sphere, GeomAbs_Torus
 from OCP.ShapeFix import ShapeFix_ShapeTolerance
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
-from OCP.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Shape
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from .fit import interpolate, to_curve
-from .topo import explore, unique
+from .topo import ShapeMap, explore, unique
 
 _ELEMENTARY = {
     GeomAbs_Cylinder: (BRepAdaptor_Surface.Cylinder, (True, False)),
@@ -18,6 +19,39 @@ _ELEMENTARY = {
     GeomAbs_Sphere: (BRepAdaptor_Surface.Sphere, (True, False)),
     GeomAbs_Torus: (BRepAdaptor_Surface.Torus, (True, True)),
 }  # how to get the shape, and which of u and v are angles that go round
+
+
+def tighten(shape: TopoDS_Shape, above: float = 1e-5) -> None:
+    """Give vertices the tolerance they need, if it is above `above` and much larger. Changes the shape.
+
+    OCCT's Booleans sometimes leave 0.001 mm where edges meet within 1e-10. The checks can't see anything inside of that.
+    """
+    vertices, needs = ShapeMap(), {}
+    for face in unique(shape, TopAbs_FACE):
+        surface = BRepAdaptor_Surface(face)
+        for edge in explore(face, TopAbs_EDGE):
+            for vertex in explore(edge, TopAbs_VERTEX):
+                if BRep_Tool.Tolerance_s(TopoDS.Vertex(vertex)) <= above:
+                    continue
+                point, t = BRep_Tool.Pnt_s(TopoDS.Vertex(vertex)), BRep_Tool.Parameter_s(TopoDS.Vertex(vertex), edge)
+                need = BRep_Tool.Tolerance_s(edge)
+                if not BRep_Tool.Degenerated_s(edge):
+                    need = max(need, 1.1 * point.Distance(BRepAdaptor_Curve(edge).Value(t)))
+                if (on_surface := BRep_Tool.CurveOnSurface_s(edge, face, 0.0, 1.0)) is not None:
+                    uv = on_surface.Value(t)
+                    need = max(need, 1.1 * point.Distance(surface.Value(uv.X(), uv.Y())))
+                k = vertices.add(vertex)
+                needs[k] = max(needs.get(k, 0.0), need)
+    old = {k: BRep_Tool.Tolerance_s(TopoDS.Vertex(vertices.shapes[k])) for k in needs}
+    smaller = {k: need for k, need in needs.items() if need < old[k] / 2}
+    if not smaller:
+        return
+    was_valid = BRepCheck_Analyzer(shape).IsValid()
+    for values in (smaller, old):
+        for k in smaller:
+            ShapeFix_ShapeTolerance().SetTolerance(vertices.shapes[k], values[k], TopAbs_VERTEX)
+        if not was_valid or BRepCheck_Analyzer(shape).IsValid():
+            return
 
 
 def largest_gap(shape: TopoDS_Shape) -> float:

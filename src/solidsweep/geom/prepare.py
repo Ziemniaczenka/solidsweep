@@ -69,6 +69,5 @@ def _make_cuts_exact(solid: TopoDS_Solid, before: ShapeMap) -> None:
 
 
 def largest_tolerance(shape) -> float:
-    """Of all edges and vertices: how badly the faces of an imported body may fit together."""
-    edges = [BRep_Tool.Tolerance_s(e) for e in unique(shape, TopAbs_EDGE)]
-    return max(edges + [BRep_Tool.Tolerance_s(v) for v in unique(shape, TopAbs_VERTEX)])
+    """Of all edges and vertices: how badly the faces of a body may fit together."""
+    return max(BRep_Tool.Tolerance_s(x) for kind in (TopAbs_EDGE, TopAbs_VERTEX) for x in unique(shape, kind))

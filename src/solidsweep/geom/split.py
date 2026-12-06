@@ -14,7 +14,7 @@ from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Vertex
 import OCP.collections as oc
 
-from .measure import area
+from .measure import area, rough_area
 from .sampling import FaceGeometry
 from .topo import ShapeMap, explore, unique
 from .tracer import CurveEnd, Field, TracedCurve, trace
@@ -62,7 +62,7 @@ def split_faces(faces: list[TopoDS_Face], curves: list[list[TracedCurve]], nodes
     """Cut faces along the curves traced on them.
 
     nodes_on_edges: more places where edges get a vertex
-    accuracy: how much the area of a face may change (relative)
+    accuracy: how much the area of a face may change (relative). From 1e-3 on it's only measured roughly, which is much faster
     snap: curve ends closer than this (mm) to each other, or to a vertex, meet there
     """
     edges = ShapeMap(e for f in faces for e in explore(f, TopAbs_EDGE))
@@ -173,10 +173,11 @@ def _rebuild(face: TopoDS_Face, border: list[TopoDS_Edge], inner: list[TopoDS_Ed
     builder.SetShapes(loose)
     builder.Perform()
     pieces = [TopoDS.Face(a.Oriented(face.Orientation())) for a in builder.Areas()]
-    before, after = area(face), sum(area(p) for p in pieces)
+    measure, trusted = (area, 1e-4) if accuracy < 1e-3 else (rough_area, 2e-2)
+    before, after = measure(face), sum(map(measure, pieces))
     off = abs(after - before)
-    # OCCT's areas can be 0.0005 % off, so look at the edges before giving up
-    if not pieces or off > accuracy * before + 1e-7 and (off > 1e-4 * before or not _complete(pieces, border, inner)):
+    # areas can be a bit off, so look at the edges before giving up
+    if not pieces or off > accuracy * before + 1e-7 and (off > trusted * before or not _complete(pieces, border, inner)):
         raise SplitError(f"a face fell apart while cutting it (area {before:.6g} -> {after:.6g})")
     return pieces
 
