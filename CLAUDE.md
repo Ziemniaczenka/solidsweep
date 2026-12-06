@@ -41,7 +41,7 @@ Where to start (most tests go through `swept_volume()`, so a change can break an
 - Anything that can take more than a minute runs in the background. Watch its output while it runs (Monitor), and say what is running and about how long it takes: don't wait silently.
 - Don't pipe a long run through `| tail` or `| grep`: then nothing shows until it ends. Use `-x` or `--maxfail=3` to stop early, `python -u` for unbuffered output, `--durations=15` to see the slow tests.
 - Don't run two test suites or scans at the same time.
-- The engine has wall-clock limits: 60 s for each Boolean (`engine/boolean.py`), 120 s for all tries of the cell method (`engine/trimmer.py`). Under load, or on a laptop on battery, a hard move can run into them and fail where it works alone. A test that fails only in a parallel run: run it alone before looking for a bug. Compare timings only between runs under the same conditions.
+- The engine has wall-clock limits: 60 s for each Boolean (`engine/boolean.py`), 120 s for all tries of the cell method (`engine/trimmer.py`). With `pytest -n`, `tests/conftest.py` makes them 3 times as long. Compare timings only between runs under the same conditions (other jobs, laptop on battery).
 
 ## Checking a result
 
