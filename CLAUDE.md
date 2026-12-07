@@ -42,6 +42,8 @@ Where to start (most tests go through `swept_volume()`, so a change can break an
 - Don't pipe a long run through `| tail` or `| grep`: then nothing shows until it ends. Use `-x` or `--maxfail=3` to stop early, `python -u` for unbuffered output, `--durations=15` to see the slow tests.
 - Don't run two test suites or scans at the same time.
 - The engine has wall-clock limits: 60 s for each Boolean (`engine/boolean.py`), 120 s for all tries of the cell method (`engine/trimmer.py`). With `pytest -n`, `tests/conftest.py` makes them 3 times as long. Compare timings only between runs under the same conditions (other jobs, laptop on battery).
+- **Keep the laptop awake during runs, without changing power settings.** Idle timeouts put it into Modern Standby, which freezes runs. `tests/awake.py` asks Windows to stay awake (`SetThreadExecutionState`) for as long as a run lasts: pytest does it in `conftest.py`, a long script calls `awake.start()` at its start. Closing the lid still puts the laptop to sleep. Before calling a run hung or slow, look for Kernel-Power events 506/507 in the System log.
+- **A run that prints nothing for 10 minutes is stopped, and its stack dumped.** Calls into OCCT keep the GIL, so only a watchdog outside Python works: a script starts with `faulthandler.dump_traceback_later(600, exit=True)`, and tests have pytest-timeout (600 s, thread method) plus the same faulthandler limit in `conftest.py`. `timeout` in Git Bash doesn't stop a Windows python.exe.
 
 ## Checking a result
 

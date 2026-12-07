@@ -25,18 +25,20 @@ from .covers import _Surface
 
 ANGLE = 1e-3  # rad: normals closer than this at a shared vertex are tangential
 NEAR = 0.05  # mm: a traced curve that ends this close to the vertex starts there. The tracer stops early where the faces are so close
-FIT = 1e-7  # mm: how far the cut may be from both surfaces
+SAME = 1e-7  # mm: a face this close to the other surface everywhere lies on it
 
 
-def cut_where_faces_touch(faces: list[TopoDS_Face]) -> list[TopoDS_Face]:
-    """The faces, with those that cross another one from a corner where they touch cut along it."""
+def cut_where_faces_touch(faces: list[TopoDS_Face], fit: float = 1e-7) -> list[TopoDS_Face]:
+    """The faces, with those that cross another one from a corner where they touch cut along it.
+
+    fit: how far the cut may be from both surfaces (mm)."""
     geometries = [FaceGeometry(f) for f in faces]
     curves: list[list[TracedCurve]] = [[] for _ in faces]
     for vertex, a, b in _touching(faces, geometries):
         if geometries[b]._analytic:
-            curves[a] += _crossing(faces[a], geometries[a], _Surface(geometries[b]), vertex)
+            curves[a] += _crossing(faces[a], geometries[a], _Surface(geometries[b]), vertex, fit)
         elif geometries[a]._analytic:
-            curves[b] += _crossing(faces[b], geometries[b], _Surface(geometries[a]), vertex)
+            curves[b] += _crossing(faces[b], geometries[b], _Surface(geometries[a]), vertex, fit)
     if not any(curves):
         return faces
     try:
@@ -69,13 +71,13 @@ def _normal_at(face: TopoDS_Face, geometry: FaceGeometry, vertex: TopoDS_Vertex)
     return geometry.evaluate(geometry.to_uv(ab))[1][0]
 
 
-def _crossing(face: TopoDS_Face, geometry: FaceGeometry, other: _Surface, vertex: TopoDS_Vertex) -> list[TracedCurve]:
+def _crossing(face: TopoDS_Face, geometry: FaceGeometry, other: _Surface, vertex: TopoDS_Vertex, fit: float) -> list[TracedCurve]:
     """Curves on `face` along the other face, from the vertex on."""
     height = lambda points, normals=None: other.height(points)
-    if not len(inner := interior_points(geometry)) or abs(height(geometry.evaluate(inner)[0])).max() < FIT:
+    if not len(inner := interior_points(geometry)) or abs(height(geometry.evaluate(inner)[0])).max() < SAME:
         return []  # the same surface
     try:
-        found = trace(geometry, height)
+        found = trace(geometry, height, fit)
     except TraceError:
         return []
     corner = np.array(BRep_Tool.Pnt_s(vertex).Coord())
@@ -87,7 +89,7 @@ def _crossing(face: TopoDS_Face, geometry: FaceGeometry, other: _Surface, vertex
         at_start = bool(distance[0] <= distance[1])
         if distance.min() > NEAR or not _runs_on(curve, other, corner, at_start):
             continue
-        if distance.min() > 1e-9 and (curve := _to_corner(curve, geometry, other, vertex, at_start)) is None:
+        if distance.min() > 1e-9 and (curve := _to_corner(curve, geometry, other, vertex, at_start, fit)) is None:
             continue
         result.append(curve)
     return result
@@ -100,7 +102,7 @@ def _runs_on(curve: TracedCurve, other: _Surface, corner: np.ndarray, at_start: 
     return bool(len(beside)) and bool(other.holds(beside).all())
 
 
-def _to_corner(curve: TracedCurve, geometry: FaceGeometry, other: _Surface, vertex: TopoDS_Vertex, at_start: bool) -> TracedCurve | None:
+def _to_corner(curve: TracedCurve, geometry: FaceGeometry, other: _Surface, vertex: TopoDS_Vertex, at_start: bool, fit: float) -> TracedCurve | None:
     """The curve, ending exactly at the vertex instead of a hair beside it. None if that isn't close enough to both surfaces."""
     end = curve.start if at_start else curve.end
     edge = end.edge if end is not None and end.edge is not None and _has(end.edge, vertex) else None
@@ -116,7 +118,7 @@ def _to_corner(curve: TracedCurve, geometry: FaceGeometry, other: _Surface, vert
     between = t[:-1, None] + np.diff(t)[:, None] * np.array([0.25, 0.5, 0.75])
     fitted = geometry.evaluate(on_face(between.ravel()))[0]
     error = float(max(np.linalg.norm(fitted - in_space(between.ravel()), axis=1).max(), abs(other.height(fitted)).max()))
-    if error > FIT:
+    if error > fit:
         return None
     corner = CurveEnd(points[0 if at_start else -1], corner_uv, TopoDS.Edge(edge), BRep_Tool.Parameter_s(vertex, TopoDS.Edge(edge)))
     start, last = (corner, curve.end) if at_start else (curve.start, corner)

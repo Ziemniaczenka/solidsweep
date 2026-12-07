@@ -62,8 +62,9 @@ def cell_method(versions: list[list[TopoDS_Face]], points: PointCheck, fuzzy: fl
     def tries(k: int) -> Iterator[list[TopoDS_Face]]:
         yield versions[k]
         if k not in cut:  # only made once, and only when needed: it takes a few seconds
+            search.check_time()  # it runs here, not in the helper process: don't start it when the time is up
             with report.timed("contacts"):
-                faces = cut_where_faces_touch(versions[k])
+                faces = cut_where_faces_touch(versions[k], fuzzy / 10)
             cut[k] = faces if faces is not versions[k] else None
         if cut[k] is not None:
             yield cut[k]
@@ -115,7 +116,7 @@ class _Search:
         report.fuzzy, self._points.wrong = fuzzy, []
         results = _attempt(method, faces, self._points.covered, fuzzy)
         while True:
-            self._check_time()
+            self.check_time()
             try:
                 with report.timed("cells"):
                     result = next(results, None)
@@ -132,7 +133,7 @@ class _Search:
                 break
             yield result
             self._remember(way)
-        self._check_time()
+        self.check_time()
         self._failed.append(way)
         if len(self._failed) == ENOUGH:
             self.give_up(f"cell method: stopped after {ENOUGH} wrong results")
@@ -147,7 +148,7 @@ class _Search:
                 self._uncut.append(ShapeMap(faces))
         return True
 
-    def _check_time(self) -> None:
+    def check_time(self) -> None:
         if perf_counter() - self._start > TIME_LIMIT:
             self.give_up(f"the cell method was stopped after {TIME_LIMIT:g} s")
 

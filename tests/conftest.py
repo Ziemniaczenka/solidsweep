@@ -6,13 +6,16 @@ With pytest -n (pytest-xdist), the engine's time limits are 3 times as long: tes
 that fails there should fail for the same reason as alone, not because it ran slower.
 """
 
+import faulthandler
 import os
 
+import awake
 import fixtures
 import pytest
 from solidsweep.engine import assemble, boolean, trimmer
 
 SLOWER_IN_PARALLEL = 3
+HARD_LIMIT = 660  # s: pytest-timeout stops a test after 600 s, but its thread can't run while a call into OCCT keeps the GIL
 
 
 def pytest_addoption(parser):
@@ -28,6 +31,23 @@ def pytest_configure(config):
         boolean.TIME_LIMIT *= SLOWER_IN_PARALLEL
         boolean.TIME_FOR_VOLUME *= SLOWER_IN_PARALLEL
         trimmer.TIME_LIMIT *= SLOWER_IN_PARALLEL
+    else:  # the main process: it lives as long as the whole run
+        awake.start()
+
+
+def pytest_unconfigure(config):
+    if not os.environ.get("PYTEST_XDIST_WORKER"):
+        awake.stop()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """faulthandler's watchdog is a thread outside Python: it prints the stacks and ends the process even then."""
+    faulthandler.dump_traceback_later(HARD_LIMIT, exit=True)
+    try:
+        return (yield)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 def pytest_collection_modifyitems(config, items):

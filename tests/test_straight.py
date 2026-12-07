@@ -32,7 +32,7 @@ def sweep(body, vector) -> Solid:
     # Step 1 of the engine cuts closed faces in two, so the faces are counted after it. This matters only for the
     # NURBS blob: its freeform side can't be joined again afterwards
     assert len(solid.faces()) <= 3 * len(unique(prepare(body), TopAbs_FACE))
-    assert result.report.fit_error < 1e-6
+    assert result.report.fit_error <= 3 * TOLERANCE / 10  # curves are fitted to tolerance / 10. The tracer accepts 3 times that
     return solid
 
 

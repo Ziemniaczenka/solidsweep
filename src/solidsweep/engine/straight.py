@@ -78,7 +78,7 @@ def sweep_straight(
     dump("body", solid)
     with report.timed("split"):
         try:
-            split = split_body(solid, lambda points, normals: normals @ direction, negligible=tolerance / 2)
+            split = split_body(solid, lambda points, normals: normals @ direction, tolerance / 10, negligible=tolerance / 2)
         except (TraceError, SplitError) as problem:
             raise SweepError(f"the body can't be cut along its silhouette: {problem}") from problem
         report.fit_error = max((c.error for curves in split.curves for c in curves), default=0.0)
