@@ -12,6 +12,7 @@ import os
 import awake
 import fixtures
 import pytest
+from solidsweep import deadline
 from solidsweep.engine import assemble, boolean, trimmer
 
 SLOWER_IN_PARALLEL = 3
@@ -31,6 +32,7 @@ def pytest_configure(config):
         boolean.TIME_LIMIT *= SLOWER_IN_PARALLEL
         boolean.TIME_FOR_VOLUME *= SLOWER_IN_PARALLEL
         trimmer.TIME_LIMIT *= SLOWER_IN_PARALLEL
+        deadline.SCALE = SLOWER_IN_PARALLEL
     else:  # the main process: it lives as long as the whole run
         awake.start()
 

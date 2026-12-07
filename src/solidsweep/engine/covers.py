@@ -15,6 +15,7 @@ from OCP.gp import gp_Pnt, gp_Vec
 from OCP.IntCurvesFace import IntCurvesFace_Intersector
 from OCP.TopAbs import TopAbs_FACE, TopAbs_OUT
 
+from .. import deadline
 from ..geom.sampling import FaceGeometry
 from ..geom.topo import unique
 from ..oracle.field import BodyField, minimum
@@ -38,6 +39,7 @@ class PathPointTest:
         """Fast, but a few points in 10,000 can be wrong: those that graze a surface."""
         result = self._field.inside(points)
         for start in range(0, len(points), BLOCK):
+            deadline.check()
             mine = start + np.flatnonzero(~result[start : start + BLOCK])
             for k in range(len(self._route.slabs)):
                 for surface in self._elementary:
@@ -47,6 +49,7 @@ class PathPointTest:
                         result[near] = self._meets(points[near], k, surface)
         if self._others:
             for i in np.flatnonzero(~result):
+                deadline.check()
                 result[i] = self._meets_others(points[i])
         return result
 

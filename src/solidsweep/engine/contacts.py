@@ -16,6 +16,7 @@ from OCP.BRep import BRep_Tool
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Vertex
 
+from .. import deadline
 from ..geom.fit import interpolate, to_curve
 from ..geom.sampling import FaceGeometry, interior_points
 from ..geom.split import SplitError, split_faces
@@ -35,6 +36,7 @@ def cut_where_faces_touch(faces: list[TopoDS_Face], fit: float = 1e-7) -> list[T
     geometries = [FaceGeometry(f) for f in faces]
     curves: list[list[TracedCurve]] = [[] for _ in faces]
     for vertex, a, b in _touching(faces, geometries):
+        deadline.check()
         if geometries[b]._analytic:
             curves[a] += _crossing(faces[a], geometries[a], _Surface(geometries[b]), vertex, fit)
         elif geometries[a]._analytic:

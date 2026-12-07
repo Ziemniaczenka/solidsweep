@@ -32,6 +32,7 @@ class SweepReport:
     fallback_used: bool = False  # the result comes from the cell method (trimmer.py)
     warnings: list[str] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)  # seconds per stage
+    stage: str = ""  # the stage that runs now, or ran last
 
     def warn_if_almost_parallel(self, angle: float) -> None:
         """angle: radians, 0 if there is no reason to warn"""
@@ -43,11 +44,26 @@ class SweepReport:
 
     @contextmanager
     def timed(self, stage: str):
-        start = perf_counter()
+        start, self.stage = perf_counter(), stage
         try:
             yield
         finally:
             self.timings[stage] = self.timings.get(stage, 0.0) + perf_counter() - start
+
+
+STAGES = {  # what the stages do, for messages
+    "prepare": "preparing the body",
+    "split": "cutting faces along the silhouettes",
+    "merge": "joining cuts that aren't needed",
+    "boundary": "building the faces of the boundary",
+    "prisms": "extruding the faces",
+    "assemble": "putting the faces together",
+    "fuse": "fusing",
+    "cells": "in the cell method",
+    "contacts": "cutting faces where they touch",
+    "validate": "checking a result",
+    "unify": "joining faces",
+}
 
 
 @dataclass

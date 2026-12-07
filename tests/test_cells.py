@@ -1,6 +1,7 @@
 """The cell method and the inputs it needs: T-A8 to T-A13, which the fuse can't do, and all that it can do."""
 
 import math
+from time import perf_counter, sleep
 
 import fixtures as fx
 import numpy as np
@@ -18,10 +19,10 @@ import OCP.collections as oc
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS
 
-from solidsweep import LinearMotion, PathMotion, SweepError, swept_volume
+from solidsweep import LinearMotion, PathMotion, SweepError, deadline, swept_volume
 from solidsweep.engine.assemble import GAP, PointCheck, problem_with, self_intersections
 from solidsweep.engine.straight import StraightPointTest, _Pieces
-from solidsweep.engine import trimmer
+from solidsweep.engine import boolean, trimmer
 from solidsweep.engine.boolean import BooleanFailed
 from solidsweep.engine.contacts import cut_where_faces_touch
 from solidsweep.engine.result import SweepReport
@@ -33,7 +34,7 @@ from solidsweep.geom.repair import largest_gap, tighten
 from solidsweep.geom.sampling import FaceGeometry
 from solidsweep.geom.split import split_body, split_faces
 from solidsweep.geom.topo import ShapeMap, compound, explore, unique
-from solidsweep.geom.tracer import cut_at_folds
+from solidsweep.geom.tracer import cut_at_folds, trace
 
 TOLERANCE = 1e-4
 # Strict (max_gap=0, see conftest.py), no correct solid is found for these torus moves: OCCT leaves gaps of 0.005 to 0.01 mm
@@ -319,3 +320,47 @@ def test_tolerances_that_hide_nothing_are_reduced():
 def test_method_argument():
     with pytest.raises(ValueError, match="method"):
         swept_volume(fx.box(), LinearMotion((1, 0, 0)), method="magic")
+
+
+# --- the time limit of a whole sweep (deadline.py). Loops in our own process check it, Booleans get what is left
+@pytest.fixture
+def time_is_up(monkeypatch):
+    monkeypatch.setattr(deadline, "_end", perf_counter() - 1)
+    monkeypatch.setattr(deadline, "_seconds", 2.0)
+
+
+def test_the_long_loops_check_the_time(time_is_up):
+    box, sphere = fx.box(), Sphere(5).solid()
+    with pytest.raises(deadline.TimeUp):  # tracing curves
+        trace(FaceGeometry(sphere.faces()[0].wrapped), lambda points, normals: normals @ np.array([0.0, 0.0, 1.0]))
+    with pytest.raises(deadline.TimeUp):  # cutting faces where they touch
+        cut_where_faces_touch(touching_at_a_corner(0.05))
+    with pytest.raises(deadline.TimeUp):  # the point test
+        StraightPointTest(box, np.array([0.0, 20.0, 0.0]))(np.array([[0.0, 100.0, 0.0]]))
+    with pytest.raises(deadline.TimeUp):  # Booleans don't even start
+        boolean.fuse([box.wrapped, sphere.wrapped], 1e-5)
+
+
+@pytest.mark.parametrize("path", [(7, 5, 3), fx.quarter_arc()], ids=["straight", "arc"])
+def test_a_sweep_stops_at_its_time_limit(path):
+    """Shortly after the limit, with a message that says how to give it more time."""
+    motion = PathMotion(path) if isinstance(path, Edge) else LinearMotion(path)
+    start = perf_counter()
+    with pytest.raises(SweepError, match=r"stopped after 0\.5 s.*time_limit=None"):
+        swept_volume(fx.torus(), motion, time_limit=0.5)
+    assert perf_counter() - start < (0.5 + 2) * deadline.SCALE  # starting the helper process for Booleans can't be stopped
+
+
+def test_a_time_limit_inside_another_ends_with_the_earlier_one():
+    with deadline.limited(1000):
+        with deadline.limited(0.01):
+            sleep(0.02 * deadline.SCALE)
+            with pytest.raises(deadline.TimeUp):
+                deadline.check()
+        deadline.check()  # the outer one isn't up
+        assert deadline.left(5) == 5
+    with deadline.limited(None):
+        deadline.check()
+    with pytest.raises(ValueError):
+        with deadline.limited(0):
+            pass

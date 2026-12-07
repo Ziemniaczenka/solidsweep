@@ -22,6 +22,7 @@ from OCP.gp import gp_Dir, gp_Pnt, gp_Vec
 from OCP.TopAbs import TopAbs_FACE
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
+from .. import deadline
 from ..debug import Dump
 from ..geom.fit import fit_by_length, sign_changes
 from ..geom.prepare import largest_tolerance, prepare
@@ -347,6 +348,7 @@ class _SlabFaces:
         self.trails: dict[int, list[tuple[int, bool, float, float]]] = {}
 
     def build(self) -> None:
+        deadline.check()
         for k, edge in enumerate(self.body.edges):
             self._find_turns(k, edge)
         for k in range(len(self.body.positions)):

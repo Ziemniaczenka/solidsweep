@@ -13,6 +13,7 @@ from OCP.BinTools import BinTools
 from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
+from .. import deadline
 from ..geom.measure import rough_area, rough_volume
 from ..geom.topo import compound, explore, unique
 from .result import SweepError
@@ -40,6 +41,7 @@ class _Worker:
 
     def ask(self, operation: str, shapes: Iterable[TopoDS_Shape], fuzzy: float, limit: float) -> str:
         """The answer in words. A shape is in the file out.bin then."""
+        limit = deadline.left(limit)  # no more than the sweep has left
         self._start()
         source, target = self._folder / "in.bin", self._folder / "out.bin"
         BinTools.Write_s(compound(shapes), str(source))  # one file, so shared faces stay shared

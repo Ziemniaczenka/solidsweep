@@ -28,6 +28,7 @@ from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_OUT, TopAbs_SOLID
 from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
+from .. import deadline
 from ..debug import Dump
 from ..geom.measure import volume
 from ..geom.prepare import largest_tolerance, prepare
@@ -347,6 +348,7 @@ class StraightPointTest:
     def __call__(self, points: np.ndarray) -> np.ndarray:
         result = self._field.inside(points)
         for i in np.flatnonzero(~result):
+            deadline.check()
             self._ray.Perform(gp_Lin(gp_Pnt(*points[i].tolist()), self._back), 0.0, self._length)
             result[i] = self._ray.NbPnt() > 0
         return result
@@ -355,5 +357,6 @@ class StraightPointTest:
         """The distance from the whole line to the body, instead of an intersection."""
         result = self._field.inside(points)
         for i in np.flatnonzero(~result):
+            deadline.check()
             result[i] = self._field.line_distance(points[i], points[i] - self._vector) <= 0
         return result

@@ -14,6 +14,7 @@ from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopoDS import TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
+from .. import deadline
 from ..debug import Dump
 from ..geom.measure import rough_area
 from ..geom.prepare import largest_tolerance
@@ -116,6 +117,7 @@ def first_correct(ways: Iterable[Iterator[TopoDS_Shape]], points: "PointCheck", 
     reasons = []
     for way in ways:
         while True:
+            deadline.check()
             try:
                 shape = next(way, None)
             except (SweepError, SplitError, *OCCT_ERRORS) as problem:

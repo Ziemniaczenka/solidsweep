@@ -15,6 +15,8 @@ place and not in another. Trying on is of no use then. Where they touch at a cor
 from collections.abc import Iterator
 from time import perf_counter
 
+from .. import deadline
+
 import numpy as np
 import OCP.collections as oc
 from OCP.BOPAlgo import BOPAlgo_BuilderFace
@@ -149,6 +151,7 @@ class _Search:
         return True
 
     def check_time(self) -> None:
+        deadline.check()
         if perf_counter() - self._start > TIME_LIMIT:
             self.give_up(f"the cell method was stopped after {TIME_LIMIT:g} s")
 

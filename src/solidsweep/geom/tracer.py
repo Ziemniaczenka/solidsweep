@@ -21,6 +21,7 @@ from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_REVERSED, TopAbs_WIRE
 from OCP.TopoDS import TopoDS, TopoDS_Edge
 from OCP.BRepTools import BRepTools_WireExplorer
 
+from .. import deadline
 from .fit import interpolate, to_curve
 from .sampling import FaceGeometry, interior_points
 from .topo import explore
@@ -161,6 +162,7 @@ class _Tracer:
         self._borders, self._border = [], None
         crossings = self._border_crossings()
         pieces = [piece for chain in self._attach(chains, crossings) for piece in self._cut(*chain)]
+        deadline.check()
         return [self._fit(*piece) for piece in pieces if not self._beside_the_border(piece[0])]
 
     def _beside_the_border(self, chain: np.ndarray) -> bool:
@@ -497,6 +499,7 @@ class _Tracer:
         off = np.zeros(2) if closed else np.linalg.norm(self.points(self._onto(chain[[0, -1]])) - ends, axis=1)
         off = np.where((off > 1e-8) & (off < 1e-4), off, 0)
         while True:
+            deadline.check()
             points = self.points(ab)
             exact = self._exact_shape(ab, points, closed)
             if exact is not None:
