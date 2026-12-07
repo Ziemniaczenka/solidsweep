@@ -8,10 +8,13 @@ import pytest
 from build123d import *
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeVertex
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.GCPnts import GCPnts_AbscissaPoint
-from OCP.gp import gp_Vec
+from OCP.Geom import Geom_BezierSurface
+from OCP.gp import gp_Pnt, gp_Vec
+import OCP.collections as oc
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS
 
@@ -20,6 +23,7 @@ from solidsweep.engine.assemble import GAP, PointCheck, problem_with, self_inter
 from solidsweep.engine.straight import StraightPointTest, _Pieces
 from solidsweep.engine import trimmer
 from solidsweep.engine.boolean import BooleanFailed
+from solidsweep.engine.contacts import cut_where_faces_touch
 from solidsweep.engine.result import SweepReport
 from solidsweep.engine.trimmer import CellError, cell_method, covered_boundary, covered_volume, missed_cut
 from solidsweep.engine.walls import improve_wall
@@ -53,17 +57,13 @@ def check(body, vector, result):
         pytest.param(fx.nurbs_blob, (4.942, 5.869, -2.469), id="T-A11", marks=pytest.mark.slow),
         pytest.param(fx.circle_to_square, (-8.467, -2.414, -5.928), id="T-A12", marks=pytest.mark.slow),
         pytest.param(fx.ffc_guide, (6.907, 16.421, 6.604), id="T-A13", marks=pytest.mark.slow),
+        # silhouettes almost along edges. Works since the faces that touch at a corner are cut (contacts.py)
+        pytest.param(fx.circle_to_square, (-1.268, 4.501, 8.972), id="T-A14", marks=pytest.mark.slow),
     ],
 )
 def test_hard_cases(make, vector):
     body = make()
     check(body, vector, swept_volume(body, LinearMotion(vector), max_gap=GAP if vector in NEEDS_ROOM else None))
-
-
-@pytest.mark.slow
-@pytest.mark.xfail(raises=SweepError, strict=True, reason="silhouettes almost along edges: OCCT loses intersections there")
-def test_loft_that_still_fails():
-    swept_volume(fx.circle_to_square(), LinearMotion((-1.268, 4.501, 8.972)))
 
 
 # --- the cell method alone gives the same as the normal way
@@ -256,15 +256,55 @@ def test_wrong_places_are_tried_first():
     assert problem_with(right, points) is None
 
 
+# --- faces that touch at a corner and cross from there: contacts.py
+def touching_at_a_corner(bend: float) -> list:
+    """A patch z = 0.1 y^2 - bend x^2 over the unit square, and a plane face z = 0 with the patch's corner at the origin."""
+    poles = oc.Array2_gp_Pnt(1, 3, 1, 3)
+    for i, x in enumerate((0, 0.5, 1)):
+        for j, y in enumerate((0, 0.5, 1)):
+            poles.SetValue(i + 1, j + 1, gp_Pnt(x, y, 0.1 * (j == 2) - bend * (i == 2)))  # Bezier poles of y^2 and x^2
+    patch = BRepBuilderAPI_MakeFace(Geom_BezierSurface(poles), 1e-9).Face()
+    corner = next(TopoDS.Vertex(v) for v in unique(patch, TopAbs_VERTEX) if BRep_Tool.Pnt_s(TopoDS.Vertex(v)).Distance(gp_Pnt(0, 0, 0)) < 1e-12)
+    others = [BRepBuilderAPI_MakeVertex(gp_Pnt(*p)).Vertex() for p in ((2, 0.5, 0), (2, 2, 0), (0.5, 2, 0))]
+    plane = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakePolygon(corner, *others, True).Wire(), True).Face()
+    return [patch, plane]
+
+
+def test_faces_that_touch_at_a_corner_and_cross_are_cut():
+    """They cross along y = x / sqrt(2). OCCT loses the beginning of such curves, where the faces are a hair apart."""
+    faces = cut_where_faces_touch(touching_at_a_corner(0.05))
+    assert len(faces) == 3
+    cut = [e for e in unique(faces[0], TopAbs_EDGE) if any(e.IsSame(f) for f in unique(faces[1], TopAbs_EDGE))]
+    assert len(cut) == 1
+    ends = sorted(tuple(BRep_Tool.Pnt_s(TopoDS.Vertex(v)).Coord()) for v in unique(cut[0], TopAbs_VERTEX))
+    assert np.allclose(ends, [(0, 0, 0), (1, 1 / math.sqrt(2), 0)], atol=1e-7)
+    curve = BRepAdaptor_Curve(TopoDS.Edge(cut[0]))
+    heights = [curve.Value(t).Z() for t in np.linspace(curve.FirstParameter(), curve.LastParameter(), 50)]
+    assert max(map(abs, heights)) < 1e-7  # on the plane
+
+
+def test_faces_that_only_touch_stay_as_they_are():
+    faces = touching_at_a_corner(-0.05)
+    assert cut_where_faces_touch(faces) is faces
+
+
 @pytest.mark.slow
-@pytest.mark.parametrize("plane", [Plane.XY, Plane.XZ], ids=["XY", "XZ"])
-def test_real_part_that_still_fails(plane, monkeypatch):
-    """Where an edge strip leaves a resting face, the two touch, and OCCT doesn't find where they cross. This used to take up to 5 minutes."""
+def test_real_part_on_an_arc():
+    """At the end of each groove, the strip that its edge draws leaves the groove's rounded bottom like the fourth power of the distance."""
+    motion = PathMotion(CenterArc((0, 0, 0), 30, 0, 60))
+    solid = fx.assert_valid_solid(swept_volume(fx.ffc_guide(), motion).solid)
+    assert self_intersections(solid.wrapped) is None
+    fx.assert_covers(solid, fx.ffc_guide(), motion)
+
+
+@pytest.mark.slow
+def test_real_part_that_still_fails(monkeypatch):
+    """On an arc in XZ, two chamfers bend less than the path, and their envelopes fold. Near the fold OCCT doesn't find where two faces cross."""
     tried = []
     monkeypatch.setattr(trimmer, "cells", lambda *a, real=trimmer.cells: tried.append(1) or real(*a))
     with pytest.raises(SweepError, match="two faces cross, but OCCT doesn't find the curve"):
-        swept_volume(fx.ffc_guide(), PathMotion(plane * CenterArc((0, 0, 0), 30, 0, 60)))
-    assert len(tried) == 2
+        swept_volume(fx.ffc_guide(), PathMotion(Plane.XZ * CenterArc((0, 0, 0), 30, 0, 60)))
+    assert len(tried) <= 6
 
 
 def test_tolerances_that_hide_nothing_are_reduced():

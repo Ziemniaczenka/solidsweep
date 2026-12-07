@@ -38,7 +38,7 @@ These raise a `SweepError`:
 
 - freeform faces while the path is curved (lofts, for example). Fillets around a hole are tori, and work only if the hole is perpendicular to the plane of the path. Straight parts of a path have no such limit
 - a ball that is larger than the bend radius of a spline. On an arc it works
-- some parts with small notches or chamfers that the path starts exactly along, or that are bent less than the path. The error says where. A slightly different path can help
+- some parts with small chamfers that are bent less than the path. The error says where. A slightly different path can help
 
 The version is 0.x: names and arguments can still change.
 

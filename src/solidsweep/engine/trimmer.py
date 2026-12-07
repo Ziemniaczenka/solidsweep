@@ -9,7 +9,7 @@ OCCT sometimes loses a cell although it has cut all faces correctly. Then the fa
 one side only are the boundary.
 
 Sometimes it also misses a cut, mostly where two faces touch tangentially and cross from there. Then a piece is covered in one
-place and not in another. Trying on is of no use then.
+place and not in another. Trying on is of no use then. Where they touch at a corner, contacts.py cuts them beforehand.
 """
 
 from collections.abc import Iterator
@@ -31,6 +31,7 @@ from ..geom.sampling import FaceGeometry, interior_points, points_in_sliver
 from ..geom.topo import ShapeMap, explore
 from .assemble import Covered, PointCheck, cancel_pairs, self_intersections, solid_from_faces
 from .boolean import BooleanFailed, cells, signed_volume, split
+from .contacts import cut_where_faces_touch
 from .result import OCCT_ERRORS, SweepError, SweepReport
 
 THIN = 1e-6  # mm: cells thinner than this have no volume that counts
@@ -52,15 +53,27 @@ class CellError(SweepError):
 def cell_method(versions: list[list[TopoDS_Face]], points: PointCheck, fuzzy: float, report: SweepReport) -> Iterator[TopoDS_Shape]:
     """Solids to check. Which version of the faces OCCT can do, and with which fuzzy value, isn't predictable.
 
-    Mostly it's the first one. If it isn't, _Search finds out whether going on makes sense.
+    Mostly it's the first one. If a version fails, it's tried again with its faces cut where two of them touch at a corner
+    (contacts.py). _Search finds out whether going on makes sense.
     """
     report.fallback_used, report.fused = True, 0
-    search = _Search(points, report)
+    search, cut = _Search(points, report), {}
+
+    def tries(k: int) -> Iterator[list[TopoDS_Face]]:
+        yield versions[k]
+        if k not in cut:  # only made once, and only when needed: it takes a few seconds
+            with report.timed("contacts"):
+                faces = cut_where_faces_touch(versions[k])
+            cut[k] = faces if faces is not versions[k] else None
+        if cut[k] is not None:
+            yield cut[k]
+
     for method in (covered_volume, covered_boundary):
-        for faces in versions:
-            for value in (fuzzy, fuzzy / 10, 0.0):
-                if search.is_hopeless(faces) or not (yield from search.attempt(method, faces, value)):
-                    break
+        for k in range(len(versions)):
+            for faces in tries(k):
+                for value in (fuzzy, fuzzy / 10, 0.0):
+                    if search.is_hopeless(faces) or not (yield from search.attempt(method, faces, value)):
+                        break
     search.give_up()
 
 

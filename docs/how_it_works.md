@@ -97,6 +97,8 @@ A fuse has to find out which parts of the solids are inside of others, and OCCT 
 
 Sometimes OCCT cuts all faces correctly and still loses a cell. Then the faces alone are enough: a piece belongs to the result if it is covered on one side only.
 
+Where two faces touch at a corner with the same tangent plane and cross from there, they are only a hair apart near the corner. OCCT loses the beginning of their curve there and doesn't cut them. So if a set of faces fails, it is tried again with such faces cut beforehand (`engine/contacts.py`). The curve is traced on one face along the surface of the other, which must be a plane, cylinder, cone, sphere or torus, because their height is exact. Then it is extended exactly to the corner. OCCT cuts the other face itself, from the new edge that lies on it.
+
 This also works for everything the normal way can do, with the same result. It is the second choice only because it is slower.
 
 The first attempt mostly succeeds: in all 83 cases on curved paths in the test suite that need it, and for 170 of 182 straight moves that were forced through it. If not, other tolerances for the Boolean and other descriptions of the walls are tried. That can take minutes, so after the second failure the engine checks if there is any hope. It cuts all faces once more and looks at some points of each piece, on both sides. If a piece is covered in one place and not in another, a cut is missing between them, and OCCT would miss it every time. The error then says where. It also stops when three different solids were wrong at the same place, or after four wrong attempts. Moves that work have at most one and two of these before.
@@ -182,7 +184,7 @@ These raise an error instead of giving a wrong solid:
 - Freeform faces while the path is curved, like lofts. So do tori that don't lie in the plane of the path: the fillet around a hole, unless the hole is perpendicular to that plane. On straight parts of a path they are no problem.
 - A ball that is larger than the bend radius of a *spline*. On an arc it works. The surfaces come so close to each other there that OCCT can't separate them.
 - A torus on an arc with the same radius.
-- Some moves where two faces of the boundary touch in a corner and cross from there. The angle between them is so flat at first that OCCT loses the beginning of the curve, and then doesn't cut the faces. This happens at small notches when an arc starts exactly along them, and where a small chamfer is bent less than the path. The error says where. A slightly different path can help.
+- Some moves where two faces of the boundary touch and cross from there, if neither of them is a plane, cylinder, cone, sphere or torus, or if they touch along a curve instead of at a corner. The angle between them is so flat at first that OCCT loses the beginning of the curve, and then doesn't cut the faces. This happens where a small chamfer is bent less than the path: its envelope folds, and where the fold starts it touches the strip behind the chamfer's edge. The error says where. A slightly different path can help.
 
 ## How results are checked
 
@@ -251,7 +253,7 @@ It has to be fitted for all kinds of faces. It folds where $h$ has a double root
 | --- | --- |
 | `motion/` | Where the body is at time $t$ and how fast it moves. `path.py` has `PathMotion` and `LinearMotion`, `gizmo.py` the formula above, `frames.py` the path frames, `laws.py` the rotation laws |
 | `geom/` | Tools without any knowledge of sweeping: `sampling.py` (points and normals on faces), `tracer.py` (curves $f = 0$ on a face), `split.py` (cut faces along them), `fit.py` (splines through functions), `snap.py` (exact directions instead of almost exact ones), `prepare.py` (heal a body), `repair.py` (curves on surfaces that don't fit), `arrange.py` (areas between curves), `sheet.py` (a surface to build faces on), `weld.py` (faces that share their edges) |
-| `engine/` | Builds the solid. `straight.py` has the steps for straight moves. `curved.py` has those for curved paths, with `pieces.py` (the path, exactly along what it nearly is) and `route.py` (slabs), `facing.py` (the body and its angles $\psi$), `envelope.py` (strips and envelopes) and `covers.py` (the point test). For both: `trimmer.py` (the cell method), `assemble.py` (puts faces together and checks), `boolean.py` (runs Booleans in a process of their own). `walls.py` has the better walls |
+| `engine/` | Builds the solid. `straight.py` has the steps for straight moves. `curved.py` has those for curved paths, with `pieces.py` (the path, exactly along what it nearly is) and `route.py` (slabs), `facing.py` (the body and its angles $\psi$), `envelope.py` (strips and envelopes) and `covers.py` (the point test). For both: `trimmer.py` (the cell method) with `contacts.py` (faces that touch at a corner), `assemble.py` (puts faces together and checks), `boolean.py` (runs Booleans in a process of their own). `walls.py` has the better walls |
 | `oracle/` | The point test and the distance to the swept volume. Used by the tests. The engine borrows `field.py`, the distance to a resting solid, for its own check |
 | `api.py` | `solid_sweep()` |
 
@@ -269,7 +271,7 @@ These cost time. Most of them only show when you compare with the point test.
 | The 2D classifier (`IntTools_FClass2d`) never returns for faces with endless parameters, which Booleans sometimes make | look at the parameters first |
 | Booleans close gaps by giving a vertex a larger tolerance, 1.8 mm in one case. The solid was 66 mm³ wrong, and valid for `BRepCheck` | reject large tolerances |
 | They also give vertices 0.001 mm where the edges meet within 0.0000000001 mm | reduce them to what the edges need (`tighten()` in `geom/repair.py`), and check again |
-| Intersections lose the first 0.01 mm of a curve where two faces are tangential at its start. Then the faces aren't cut at all | avoid such contacts, and notice them early (`missed_cut()` in `engine/trimmer.py`) |
+| Intersections lose the first 0.01 mm of a curve where two faces are tangential at its start. Then the faces aren't cut at all | avoid such contacts, cut faces that touch at a corner ourselves (`engine/contacts.py`), and notice the rest early (`missed_cut()` in `engine/trimmer.py`) |
 | `BOPAlgo_MakerVolume` sometimes loses a cell, although it has cut all faces correctly | choose among the cut faces instead |
 | `BRepPrimAPI_MakePrism` sometimes builds a prism inside out, or a flat wall with its normal the wrong way round | compare the orientation of its base with the original face, and check the border of flat walls |
 | `ShapeUpgrade_ShapeDivideClosed` approximates its cuts, up to 0.00001 mm off | replace them by the surface's exact curves |
