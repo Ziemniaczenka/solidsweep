@@ -53,7 +53,7 @@ These raise a `SweepError`:
 - a ball that is larger than the bend radius of a spline. On an arc it works
 - some parts with small chamfers that are bent less than the path. The error says where. A slightly different path can help
 
-The version is 0.x: names and arguments can still change.
+The version is 0.x: names and arguments can still change. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ## Install
 
@@ -101,11 +101,11 @@ cd solidsweep
 python -m venv .venv
 .venv\Scripts\activate            (Linux, macOS: source .venv/bin/activate)
 pip install -e ".[test,examples]"
-pytest -n auto                    about 1.5 minutes, for daily work
-pytest -n auto --slow             everything, with 20 times as many test points: about half an hour
+pytest -n auto                    about 3 minutes, for daily work
+pytest -n auto --slow             everything, with 20 times as many test points: about an hour
 ```
 
-`-n auto` runs one process per CPU core (8 here). Without it, the tests run one after another: 7 minutes, and one to two hours with `--slow`.
+`-n auto` runs one process per CPU core (8 here). Without it, the tests run one after another and take several times as long.
 
 The tests compare each result with the definition of the swept volume. That code (`solidsweep/oracle`) doesn't use the engine that builds the solids. They only share the motion and the evaluation of points and normals on faces.
 

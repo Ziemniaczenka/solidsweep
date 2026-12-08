@@ -9,7 +9,7 @@ What the library does: [README.md](README.md). The method and the code: [docs/ho
 
 ## Tests: the fast loop
 
-`pytest` runs the 369 quick tests. `pytest --slow` runs all 762, with 20 times as many test points (see `tests/conftest.py`). A test that takes long, or repeats what a quick test shows on one more body, gets `@pytest.mark.slow`.
+`pytest` runs the 431 quick tests. `pytest --slow` runs all 885, with 20 times as many test points (see `tests/conftest.py`). A test that takes long, or repeats what a quick test shows on one more body, gets `@pytest.mark.slow`.
 
 1. **While changing code:** only the tests for what changed, in one process, stopping at the first failure:
    ```
@@ -20,8 +20,8 @@ What the library does: [README.md](README.md). The method and the code: [docs/ho
    ```
    .venv/Scripts/python.exe -m pytest -n auto -q
    ```
-   About 1.5 minutes instead of 7 in one process (8 cores, Dec 2026). `-n auto` starts one process per physical core. More (`-n logical`, 16) is slower: each test then takes about twice as long.
-3. **`--slow`** only when it's asked for or a change needs it: `-n auto --slow`, in the background. In 8 processes it took about 25 minutes.
+   About 3 minutes (8 cores, Dec 8, 2026); in one process several times as long. `-n auto` starts one process per physical core. More (`-n logical`, 16) is slower: each test then takes about twice as long.
+3. **`--slow`** only when it's asked for or a change needs it: `-n auto --slow`, in the background. In 8 processes it took 54 minutes (Dec 8, 2026).
 
 Where to start (most tests go through `swept_volume()`, so a change can break any file):
 
