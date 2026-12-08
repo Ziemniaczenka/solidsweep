@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When a sweep runs into its `time_limit`, the `SweepError` also lists the solids it found and rejected until then, and why.
+
 ## 0.1.0 (2026-12-08)
 
 The first release.

@@ -126,35 +126,39 @@ def unchanged(body: Solid, report: SweepReport) -> SweepResult:
 def first_correct(ways: Iterable[Iterator[TopoDS_Shape]], points: "PointCheck", clean: bool, report: SweepReport, dump: Dump) -> SweepResult:
     """Try the shapes that the ways propose, one after the other, until one passes all checks. See problem_with()"""
     reasons = []
-    for way in ways:
-        while True:
-            deadline.check()
-            try:
-                shape = next(way, None)
-            except (SweepError, SplitError, *OCCT_ERRORS) as problem:
-                reasons.append(str(problem) if isinstance(problem, (SweepError, SplitError)) else f"OCCT: {type(problem).__name__} {problem}")
-                break
-            if shape is None:
-                break
-            if not BRepCheck_Analyzer(shape).IsValid():  # OCCT can crash on broken shapes: don't do anything with them
-                reasons.append("BRepCheck: not valid")
-                dump("rejected", shape)
-                continue
-            for tidy in (unify, lambda x: x) if clean else (lambda x: x,):
-                with report.timed("unify"):
-                    result = tidy(shape)
-                if tidy is unify and result is shape:
-                    continue  # nothing joined
-                tighten(result)
-                with report.timed("validate"):
-                    problem = problem_with(result, points)
-                if problem is None:
-                    if (gap := largest_tolerance(result)) > points.margin:
-                        report.warnings.append(f"two faces only meet within {gap:.2g} mm somewhere")
-                    dump("result", result)
-                    return SweepResult(Solid(next(explore(result, TopAbs_SOLID))), report)
-                reasons.append(problem)
-                dump("rejected", result)
+    try:
+        for way in ways:
+            while True:
+                deadline.check()
+                try:
+                    shape = next(way, None)
+                except (SweepError, SplitError, *OCCT_ERRORS) as problem:
+                    reasons.append(str(problem) if isinstance(problem, (SweepError, SplitError)) else f"OCCT: {type(problem).__name__} {problem}")
+                    break
+                if shape is None:
+                    break
+                if not BRepCheck_Analyzer(shape).IsValid():  # OCCT can crash on broken shapes: don't do anything with them
+                    reasons.append("BRepCheck: not valid")
+                    dump("rejected", shape)
+                    continue
+                for tidy in (unify, lambda x: x) if clean else (lambda x: x,):
+                    with report.timed("unify"):
+                        result = tidy(shape)
+                    if tidy is unify and result is shape:
+                        continue  # nothing joined
+                    tighten(result)
+                    with report.timed("validate"):
+                        problem = problem_with(result, points)
+                    if problem is None:
+                        if (gap := largest_tolerance(result)) > points.margin:
+                            report.warnings.append(f"two faces only meet within {gap:.2g} mm somewhere")
+                        dump("result", result)
+                        return SweepResult(Solid(next(explore(result, TopAbs_SOLID))), report)
+                    reasons.append(problem)
+                    dump("rejected", result)
+    except deadline.TimeUp as up:  # the error says what was wrong so far
+        up.rejected = list(dict.fromkeys(reasons))
+        raise
     tried = "\n  ".join(dict.fromkeys(reasons))
     raise SweepError(f"no correct solid found. A slightly different move may work. Tried:\n  {tried}")
 

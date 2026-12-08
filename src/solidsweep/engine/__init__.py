@@ -48,7 +48,7 @@ def swept_volume(
         method: "fuse" or "cells" uses only this way to build the result, for tests. By default one follows the other.
             A full turn has only one way
         debug: folder for the intermediate shapes (or set the environment variable SOLIDSWEEP_DEBUG)
-        time_limit: seconds for the whole sweep. Then it stops with a SweepError. None: no limit
+        time_limit: seconds for the whole sweep. Then it stops with a SweepError, which lists the solids rejected until then. None: no limit
     """
     if not tolerance > 0:
         raise ValueError("the tolerance must be larger than 0")

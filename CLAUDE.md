@@ -9,7 +9,7 @@ What the library does: [README.md](README.md). The method and the code: [docs/ho
 
 ## Tests: the fast loop
 
-`pytest` runs the 431 quick tests. `pytest --slow` runs all 885, with 20 times as many test points (see `tests/conftest.py`). A test that takes long, or repeats what a quick test shows on one more body, gets `@pytest.mark.slow`.
+`pytest` runs the 432 quick tests. `pytest --slow` runs all 885, with 20 times as many test points (see `tests/conftest.py`). A test that takes long, or repeats what a quick test shows on one more body, gets `@pytest.mark.slow`.
 
 1. **While changing code:** only the tests for what changed, in one process, stopping at the first failure:
    ```

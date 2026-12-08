@@ -1,6 +1,7 @@
 """Moves that are almost along or across a face or an axis: rounding noise must not matter."""
 
 import math
+import re
 
 import fixtures as fx
 import numpy as np
@@ -11,6 +12,8 @@ from test_curved import sizes
 from test_straight import tapered_and_filleted
 
 from solidsweep import LinearMotion, PathMotion, SweepError, swept_volume
+from solidsweep.engine import boolean
+from solidsweep.engine.assemble import GAP
 from solidsweep.engine.route import Route
 from solidsweep.geom.measure import volume
 from solidsweep.geom.snap import almost_parallel, snap
@@ -145,7 +148,7 @@ def test_curved_move_with_noise(name, path, how, angle):
     assert fx.mesh_volume(noisy.solid.wrapped) == pytest.approx(fx.mesh_volume(exact.solid.wrapped), abs=0.02)
 
 
-# --- results that were wrong or lost once. They take 40 to 200 s. The quick test of the rule that catches them is
+# --- results that were wrong or lost once, 30 to 110 s each. The quick test of the rule that catches them is
 # test_a_solid_with_a_huge_tolerance_is_rejected() in test_straight.py
 def rounded_slot():
     return fillet((Box(24, 14, 6) - extrude(SlotOverall(12, 5), 6, both=True)).edges().group_by(Axis.Z)[-1], 0.8).solid()
@@ -160,15 +163,18 @@ def test_a_path_turned_by_almost_nothing_was_66_mm3_too_large():
     fx.assert_covers(solid, body, motion)
 
 
-@slow
-def test_a_gap_along_an_edge_hid_a_wrong_solid():
-    """A wall missed a plane by 0.004 mm along 4.6 mm, and the solid was 0.025 mm off. Now no solid is found."""
+def test_a_gap_along_an_edge_hid_a_wrong_solid(monkeypatch):
+    """A wall missed a plane by 0.004 mm along 4.6 mm, and the solid was 0.025 mm off. Now that solid is rejected.
+
+    The cell method makes it after a Boolean that runs into its limit, and then again for every fuzzy value and version of
+    the faces, until its own limit. The whole sweep takes 200 s, 540 s under pytest -n. Here a Boolean gets 15 s and the
+    sweep 30 s, and the error says what was rejected until then.
+    """
+    monkeypatch.setattr(boolean, "TIME_LIMIT", 15.0)
     body, motion = rounded_slot(), LinearMotion((4.999931461237134, 0.026165960301185218, 0.0008517350615943128))
-    try:
-        solid = swept_volume(body, motion).solid
-    except SweepError:
-        return  # it may be found once, but never wrong
-    fx.assert_covers(fx.assert_valid_solid(solid), body, motion)
+    with pytest.raises(SweepError, match=r"(?s)stopped after 30 s.*Rejected before that:.*edges that don't meet") as error:
+        swept_volume(body, motion, max_gap=GAP, method="cells", time_limit=30)  # max_gap as by default: a long edge never may
+    assert 0.003 < float(re.search(r"a gap of ([\d.]+) mm", str(error.value)).group(1)) < 0.005
 
 
 @slow

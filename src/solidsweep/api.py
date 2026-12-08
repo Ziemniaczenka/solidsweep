@@ -37,7 +37,7 @@ def solid_sweep(
         tolerance: mm
         clean: join faces that were only cut on the way
         max_gap: the largest gap allowed at corners (mm), see swept_volume(). 0: none. None: 0.02 mm
-        time_limit: seconds for everything. Then it stops with a SweepError. None: no limit
+        time_limit: seconds for everything. Then it stops with a SweepError, which lists the solids rejected until then. None: no limit
     """
     motion = PathMotion(path) if hasattr(path, "edges") else LinearMotion(path)
     return _swept(body, motion, tolerance, clean, max_gap, time_limit)
@@ -72,7 +72,7 @@ def solid_revolve(
         tolerance: mm
         clean: join faces that were only cut on the way
         max_gap: the largest gap allowed at corners (mm), see swept_volume(). 0: none. None: 0.02 mm
-        time_limit: seconds for everything. Then it stops with a SweepError. None: no limit
+        time_limit: seconds for everything. Then it stops with a SweepError, which lists the solids rejected until then. None: no limit
     """
     return _swept(body, RevolveMotion(axis, revolution_arc), tolerance, clean, max_gap, time_limit)
 

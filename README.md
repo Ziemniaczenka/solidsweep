@@ -71,7 +71,7 @@ The same line without the quotes works in a `requirements.txt`.
 
 - `body`: a solid or a part. Several solids are swept one by one and joined.
 - `path`: a vector, or an `Edge` or `Wire` that is straight or lies in one plane. Only its shape counts, not where it is. The body starts where it is, and moves the way the path goes from its start.
-- `time_limit`: seconds for the whole sweep. After that it stops with a `SweepError`, which says so. `None` means no limit.
+- `time_limit`: seconds for the whole sweep. After that it stops with a `SweepError`, which says so and lists the solids it found and rejected until then. `None` means no limit.
 - `max_gap`: where two faces touch at a very flat angle, OCCT sometimes leaves a gap of up to 0.02 mm at a corner. By default (`None`) such a result is accepted, and the report of `swept_volume()` warns about it. `max_gap=0` rejects it instead. Along edges longer than 0.2 mm, no gap above 10 × the tolerance is ever accepted.
 
 `solid_revolve(body, axis=Axis.Z, revolution_arc=360, tolerance=1e-4, clean=True, max_gap=None, time_limit=300)` returns a `Part`.

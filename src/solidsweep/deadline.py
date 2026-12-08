@@ -21,12 +21,14 @@ class TimeUp(Exception):
     def __init__(self, seconds: float):
         super().__init__(f"stopped after {seconds:g} s")
         self.seconds = seconds
+        self.rejected: list[str] = []  # what was wrong with the solids found before, see first_correct()
 
     def advice(self, stage: str = "") -> str:
         during = f", while {stage}" if stage else ""
+        rejected = "".join(f"\n  {r}" for r in self.rejected)
         return (
             f"the sweep was stopped after {self.seconds:g} s{during}. To give it more time, pass a larger time_limit "
-            "(seconds), or time_limit=None for no limit"
+            "(seconds), or time_limit=None for no limit" + (f". Rejected before that:{rejected}" if rejected else "")
         )
 
 
