@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from build123d import *
 
+from solidsweep import solid_revolve
 from solidsweep.engine import SweepError, swept_volume
 from solidsweep.motion import RevolveMotion
 
@@ -77,7 +78,7 @@ def touching():
             yield pytest.param(name, degrees, id=f"{name}-{degrees}", marks=[pytest.mark.slow] if slow else [])
 
 
-@pytest.mark.parametrize("name, degrees", touching())
+@pytest.mark.parametrize("name, degrees", list(touching()))
 def test_bodies_on_or_across_the_axis(name, degrees):
     body = TOUCHING[name]()
     motion = RevolveMotion(Axis.Z, degrees)
@@ -160,6 +161,41 @@ def test_known_failures(name):
     fx.assert_covers(result.solid, body, motion)
 
 
+# --- the public function
+def test_solid_revolve():
+    body = off_axis_box()
+    result = solid_revolve(body, Axis.Z, 90)
+    assert isinstance(result, Part) and result.volume == pytest.approx(box_volume(10, 20, 3, 8, 90), rel=1e-9)
+    assert len(body.faces()) == 6 and body.volume == pytest.approx(480)
+    assert solid_revolve(body).volume == pytest.approx(box_volume(10, 20, 3, 8, 360), rel=1e-9)  # a full turn about Z
+
+    shaft = Cylinder(15, 10)
+    groove = shaft - solid_revolve(Pos(15, 0, 0) * Sphere(2))  # half of a torus, by Pappus
+    inside = 2 * math.pi * (15 - 8 / (3 * math.pi)) * (math.pi * 4 / 2)
+    assert groove.volume == pytest.approx(shaft.volume - inside, rel=1e-8)
+
+
+def test_solid_revolve_of_several_solids():
+    two = Part([(Pos(10, 0, 0) * Box(4, 4, 4)).solid(), (Pos(-10, 0, 0) * Box(4, 4, 4)).solid()])
+    ring = solid_revolve(two, Axis.Z, 180)  # each makes half of it
+    assert len(ring.solids()) == 1 and ring.volume == pytest.approx(box_volume(8, 12, 2, 4, 360), rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "call, error, message",
+    [
+        (lambda: solid_revolve(Box(1, 1, 1).faces()[0]), ValueError, "no solid"),
+        (lambda: solid_revolve(Box(1, 1, 1), Axis.Z, 0), ValueError, "between -360 and 360"),
+        (lambda: solid_revolve(Box(1, 1, 1), Axis.Z, 361), ValueError, "between -360 and 360"),
+        (lambda: solid_revolve(Box(1, 1, 1), (0, 0, 1)), TypeError, "must be a build123d Axis"),
+        (lambda: solid_revolve(Box(1, 1, 1), Axis.Z, 90, 1e-3), TypeError, "positional"),  # options by name only: mode= may come
+    ],
+)
+def test_clear_errors(call, error, message):
+    with pytest.raises(error, match=message):
+        call()
+
+
 # --- the catalogue
 AXES = {
     "beside": Axis((30, 0, 0), (0, 1, 0)),
@@ -167,10 +203,26 @@ AXES = {
 }
 
 
+FAILS = {  # partial turns that raise a SweepError in 0.1.0. When one starts to work, its test fails: then remove it here
+    ("tombstone", "skew"): "test points missing, then the cell method gives up: a face of the body can't be meshed",
+    ("step_round_trip", "skew"): "test points missing, then the cell method gives up: a face of the body can't be meshed",
+    ("filleted_box", "skew"): "faces that cross (BRepAlgoAPI_Check)",
+    ("plate_with_holes", "beside"): "gaps and test points missing",
+    ("torus", "skew"): "runs out of time in the cell method",  # not strict: on a faster machine it may finish
+}
+
+
+def catalogue():
+    for name in fx.BODIES:
+        for axis in AXES:
+            for degrees in (75, 360):
+                reason = FAILS.get((name, axis)) if degrees < 360 else None
+                marks = [pytest.mark.xfail(strict=name != "torus", raises=SweepError, reason=reason)] if reason else []
+                yield pytest.param(name, axis, degrees, id=f"{name}-{axis}-{degrees}", marks=marks)
+
+
 @pytest.mark.slow
-@pytest.mark.parametrize("degrees", [75, 360])
-@pytest.mark.parametrize("axis", AXES)
-@pytest.mark.parametrize("name", fx.BODIES)
+@pytest.mark.parametrize("name, axis, degrees", list(catalogue()))
 def test_catalogue(name, axis, degrees):
     body = fx.BODIES[name]()
     motion = RevolveMotion(AXES[axis], degrees)

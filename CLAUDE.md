@@ -34,6 +34,7 @@ Where to start (most tests go through `swept_volume()`, so a change can break an
 | `engine/straight.py`, `walls.py`, `assemble.py`, `boolean*.py` | `test_straight.py`, `test_cells.py` |
 | `engine/trimmer.py` (the cell method), `geom/repair.py` | `test_cells.py` |
 | `engine/curved.py`, `envelope.py`, `covers.py`, `facing.py`, `pieces.py`, `geom/weld.py`, `arrange.py` | `test_curved.py` (curved paths also use the straight engine) |
+| `engine/moves.py`, `axis.py`, `full_turn.py`, `motion/revolve.py` | `test_revolve.py` (partial turns use the straight engine, so run `test_straight.py` too) |
 | `tests/fixtures.py` | `test_fixtures.py` |
 
 ## Long runs

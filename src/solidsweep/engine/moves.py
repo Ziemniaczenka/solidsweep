@@ -66,6 +66,22 @@ class Translation:
         return self.length
 
 
+QUARTER = math.pi / 2
+
+
+def cast_arc(intersector: IntCurvesFace_ShapeIntersector, circle: Geom_Circle, first: float, last: float) -> None:
+    """Intersect the arc of `circle` from `first` to `last` (radians) with the shape loaded in the intersector. Afterwards
+    it holds the hits of the first quarter that has any, or none.
+
+    In quarters: OCCT takes 50 ms for a whole circle against a B-spline face, and 0.15 ms for a quarter."""
+    curve = GeomAdaptor_Curve(circle)
+    cuts = np.linspace(first, last, max(1, math.ceil((last - first) / QUARTER - 1e-9)) + 1)
+    for a, b in zip(cuts, cuts[1:]):
+        intersector.Perform(curve, float(a), float(b))
+        if intersector.NbPnt() > 0:
+            return
+
+
 class Rotation:
     """A turn by `angle` radians (more than 0, at most 2 pi) about the axis through `origin` along `direction`, right
     handed. A point x moves with direction x (x - origin) per radian.
@@ -130,8 +146,7 @@ class Rotation:
         circle = self.circle(point, way)
         if circle is None:
             return False
-        last = min(self.angle + beyond / circle.Radius(), 2 * math.pi)
-        intersector.Perform(GeomAdaptor_Curve(circle), self.skip(point, skip) * self.angle, last)
+        cast_arc(intersector, circle, self.skip(point, skip) * self.angle, min(self.angle + beyond / circle.Radius(), 2 * math.pi))
         return True
 
     def path(self, point: np.ndarray, way: int = 1) -> TopoDS_Edge | None:

@@ -3,7 +3,8 @@
 Results may have no gaps (max_gap=0), not even the small ones swept_volume() allows by default.
 
 With pytest -n (pytest-xdist), the engine's time limits are 3 times as long: tests share the cores then, and a test
-that fails there should fail for the same reason as alone, not because it ran slower.
+that fails there should fail for the same reason as alone, not because it ran slower. Only the limit of a whole sweep is
+1.8 times as long, so that it ends before pytest-timeout stops the test.
 """
 
 import faulthandler
@@ -32,7 +33,8 @@ def pytest_configure(config):
         boolean.TIME_LIMIT *= SLOWER_IN_PARALLEL
         boolean.TIME_FOR_VOLUME *= SLOWER_IN_PARALLEL
         trimmer.TIME_LIMIT *= SLOWER_IN_PARALLEL
-        deadline.SCALE = SLOWER_IN_PARALLEL
+        # a whole sweep (300 s by default) has to stop before pytest-timeout does, or the process dies without a SweepError
+        deadline.SCALE = min(SLOWER_IN_PARALLEL, 0.9 * float(config.getini("timeout")) / 300)
     else:  # the main process: it lives as long as the whole run
         awake.start()
 

@@ -57,7 +57,11 @@ def swept_volume(
     if method not in (None, "fuse", "cells"):
         raise ValueError(f'method must be "fuse", "cells" or None, not {method!r}')
     if motion.kind not in (MotionKind.STRAIGHT, MotionKind.TRANSLATION, MotionKind.ROTATION):
-        raise NotImplementedError("only straight moves, paths without rotation and turns about a fixed axis work for now")
+        raise NotImplementedError(
+            "a body that turns on its way (FOLLOW, twist, a rotation law) isn't supported yet. What works: straight moves, "
+            "paths in a plane without rotation, and turns about a fixed axis (solid_revolve() or RevolveMotion). "
+            "Following a circular arc is such a turn"
+        )
     report, partial = SweepReport(), None
     try:
         with deadline.limited(time_limit):

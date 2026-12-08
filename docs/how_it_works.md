@@ -1,6 +1,6 @@
 # How solidsweep works
 
-This page explains the method behind `solid_sweep()`: for contributors, and for users who want to know why a result looks the way it does. You don't need it to use the package.
+This page explains the method behind `solid_sweep()` and `solid_revolve()`: for contributors, and for users who want to know why a result looks the way it does. You don't need it to use the package.
 
 - [What is computed](#what-is-computed)
 - [Only the front of the body matters](#only-the-front-of-the-body-matters)
@@ -14,6 +14,10 @@ This page explains the method behind `solid_sweep()`: for contributors, and for 
   - [The faces of the boundary](#the-faces-of-the-boundary)
   - [Tight bends](#tight-bends)
   - [What doesn't work yet](#what-doesnt-work-yet)
+- [Turns about an axis](#turns-about-an-axis)
+  - [Partial turns](#partial-turns)
+  - [A full turn](#a-full-turn)
+  - [Where the axis passes through a face](#where-the-axis-passes-through-a-face)
 - [How results are checked](#how-results-are-checked)
 - [Motions: path, gizmo and rotation](#motions-path-gizmo-and-rotation)
 - [Paths in space and rotation (planned)](#paths-in-space-and-rotation-planned)
@@ -186,6 +190,51 @@ These raise an error instead of giving a wrong solid:
 - A torus on an arc with the same radius.
 - Some moves where two faces of the boundary touch and cross from there, if neither of them is a plane, cylinder, cone, sphere or torus, or if they touch along a curve instead of at a corner. The angle between them is so flat at first that OCCT loses the beginning of the curve, and then doesn't cut the faces. This happens where a small chamfer is bent less than the path: its envelope folds, and where the fold starts it touches the strip behind the chamfer's edge. The error says where. A slightly different path can help.
 
+## Turns about an axis
+
+`solid_revolve()` turns the body by the angle $\theta$ about an axis through $a$ with the direction $\omega$, like build123d's `revolve()` turns a face:
+
+```math
+g(t)\,x = a + R(t\theta)\,(x - a)
+```
+
+Seen from the body, every point moves with $v(x) = \theta\,\omega \times (x - a)$, at all times. So $h(x) = n(x) \cdot v(x)$ doesn't depend on time, just as for a straight move, and each point of the surface is front, back or sliding for the whole turn.
+
+### Partial turns
+
+They use the [steps of straight moves](#straight-moves-step-by-step), with circles about the axis instead of lines:
+
+- The silhouettes are traced where $n(x) \cdot \bigl(\omega \times (x - a)\bigr) = 0$. The speed is divided by the largest distance of the body from the axis, so that its values are about 1, like the vector of a straight move.
+- Curves and edges that pass through the axis are cut there. A point on the axis doesn't move, so $h = 0$ there whatever the normal does.
+- The front pieces are turned instead of extruded (`BRepPrimAPI_MakeRevol`). The walls that the silhouettes draw are surfaces of revolution.
+- The rays that find pieces running into the body, and the point test, follow circles: a point is covered if its arc back to where the turn started meets the body.
+- An axis that is almost along an axis of the body, or almost through the centre of a sphere or the axis of a cylinder, becomes exactly that, if no point moves by more than the tolerance. An angle that is that close to 360° becomes a full turn.
+- Faces that slide all the time are surfaces of revolution about the axis: planes across it, and cylinders, cones, spheres and tori around it. A body made of nothing else covers only itself, and is returned unchanged.
+
+For a box $x_0 \le x \le x_1$ beside the axis, with $|y| \le b$ and the height $H$, the volume is known while the turned box doesn't reach its start. Circles beyond $x_1$ meet the box at its two outer corners. Once the turn is wider than the gap between them, the circular segment beyond $x_1$ is covered too:
+
+```math
+V = H \left( 2b\,(x_1 - x_0) + \rho^2 \arccos\frac{x_1}{\rho} - x_1 b + \frac{\theta}{2}\bigl(\rho^2 - x_0^2\bigr) \right), \qquad \rho^2 = x_1^2 + b^2
+```
+
+### A full turn
+
+After a full turn, the swept volume is a body of revolution. In a half-plane through the axis, with the distance $r$ from the axis and the height $z$ along it, it covers every point whose circle about the axis meets the body: the body's outline, seen around the axis. So the engine draws that outline in 2D and revolves it once (`engine/full_turn.py`). There is no Boolean in 3D, so this also works where the axis passes through the surface of the body. All full turns in the tests give a correct result.
+
+1. The faces are cut along the silhouettes, as for a partial turn.
+2. The border of the outline is made of the images $\bigl(r(x), z(x)\bigr)$ of the silhouettes, of the edges between pieces that look different ways, and of flat faces across the axis. An image turns back where its edge runs along its circle, and is cut there. Edges that lie in a half-plane through the axis already are turned into it exactly. Straight images become lines, all others are fitted to $10^{-5}$ mm. Images that lie on each other, like those of the two halves of a symmetric body, are drawn once.
+3. A rectangle of the half-plane is cut along these curves. The areas whose circle meets the body are kept and joined. Curves that end inside them are removed, and what is left is revolved by 360°.
+
+Where an image turns back, it moves like the square of the distance from there. A curve fitted in the parameter of the edge would stand still at that end, and so would the surface it turns into. OCCT's distance searches then miss points right beside that surface. So the fit uses a parameter that runs like the square root of the edge's own there, and every step counts.
+
+The volume of a full turn follows from Pappus's rule: the area $A$ of the outline times the length of the circle through its centroid, $V = 2\pi\,\bar r\,A$. For a ball with the radius $R$ whose centre is $c < R$ from the axis, the outline is the disc without the part beyond the axis.
+
+### Where the axis passes through a face
+
+Partial turns of a body whose surface the axis passes through at a point aren't supported in 0.1.0, unless the surface is flat and square to the axis there. Examples are a pin lying across the axis, a cone tilted through it, and a ball around a point of it. A silhouette runs through every such point, and the wall it draws has a pole there. For the pin it is a quarter of a sphere inside the pin that touches its surface only at the poles, and OCCT's Booleans fail on such contacts. For the ball the solid is right, but `BRepAlgoAPI_Check` aborts on it, so it can't be checked, and it is rejected.
+
+These turns raise a `SweepError` that names the point and says that a full turn works. A flat face square to the axis is no problem: it slides and draws no wall. So a box or a lever with a hub that the axis passes through from top to bottom works, and so do bodies that touch the axis along a face or an edge. The tests keep the three cases above as expected failures, so a fix shows up.
+
 ## How results are checked
 
 The definition of the swept volume gives an exact test for any point $y$ that needs no swept solid at all. Instead of moving the body, move the point backwards. It is covered if it meets the resting body at some time:
@@ -194,14 +243,16 @@ The definition of the swept volume gives an exact test for any point $y$ that ne
 y \in SV \iff \exists\, t \in [0,1] : \; g(t)^{-1}\,y \in S
 ```
 
-For a straight move, that is a line from $y$ back along the vector. Either it meets the body or it doesn't.
+For a straight move, that is a line from $y$ back along the vector, for a turn an arc about the axis. Either it meets the body or it doesn't.
 
-**Every result** that `solid_sweep()` returns has passed these checks:
+**Every result** that `solid_sweep()` and `solid_revolve()` return has passed these checks:
 
 - It is one closed solid, and OCCT's `BRepCheck_Analyzer` accepts it.
 - No edge has a tolerance above 0.001 mm (10 × the one asked for). OCCT closes gaps by raising tolerances, and no other check looks inside of them. Only corners and edges shorter than 0.2 mm may have up to 0.02 mm: where two faces touch at a very flat angle, OCCT sometimes ends their curve too early. The report has a warning then. `max_gap` sets this limit, and `max_gap=0` rejects such gaps too. The tests run that way (`tests/conftest.py`).
 - `BRepAlgoAPI_Check` finds no faces that cross. The first check can't see that.
 - The point test agrees with the solid at some 1,000 to 20,000 points: 0.001 mm inside and outside of its own faces, of all faces that the true boundary is a part of, and at random places. The second group finds what is missing: for example a small void that was filled by mistake. 1,500 points of it are tested first, so most wrong solids are rejected within seconds.
+
+A body that a turn takes onto itself, like a cylinder about its own axis, is returned as it is. It still has to pass `BRepCheck_Analyzer` and `BRepAlgoAPI_Check`, but there is nothing to compare.
 
 **The test suite** goes further, with code that doesn't use the engine (`solidsweep/oracle`). It compares 1,000 random points per case, and 20,000 to 200,000 with `pytest --slow`. It also measures how far points on the result are from the true boundary, and compares volumes with formulas where there are any. The signed distance to the swept volume is
 
@@ -215,7 +266,7 @@ To be fast, the oracle first asks a triangle mesh of the body. The mesh may only
 
 ## Motions: path, gizmo and rotation
 
-> The motions below exist and are tested, but `solid_sweep()` and `swept_volume()` accept only paths in one plane and no rotation so far.
+> The motions below exist and are tested, but `solid_sweep()` and `swept_volume()` accept only paths in one plane without rotation so far. Turns about a fixed axis have a motion of their own, `RevolveMotion`, see [Turns about an axis](#turns-about-an-axis).
 
 The body is attached to a **gizmo**: a point with three axes. The point rides along the path $\Gamma(s)$, where $s$ from 0 to 1 is the fraction of the path's *length*. The axes say how the body turns:
 
@@ -239,7 +290,7 @@ Details that matter when you use or change it:
 
 ## Paths in space and rotation (planned)
 
-On a helix, or when the body turns, one angle isn't enough any more. A point can change sides several times, and the surface that it leaves is a general **envelope**:
+On a helix, or when the body turns while it moves along a path, one angle isn't enough any more. A point can change sides several times, and the surface that it leaves is a general **envelope**:
 
 ```math
 E = \bigcup_{t} \; g(t)\,\{\, x \in \partial S : h(x,t) = 0 \,\}, \qquad \partial SV \;\subseteq\; S_{\text{start}} \cup S_{\text{end}} \cup E
@@ -251,13 +302,13 @@ It has to be fitted for all kinds of faces. It folds where $h$ has a double root
 
 | Folder | What it does |
 | --- | --- |
-| `motion/` | Where the body is at time $t$ and how fast it moves. `path.py` has `PathMotion` and `LinearMotion`, `gizmo.py` the formula above, `frames.py` the path frames, `laws.py` the rotation laws |
+| `motion/` | Where the body is at time $t$ and how fast it moves. `path.py` has `PathMotion` and `LinearMotion`, `revolve.py` has `RevolveMotion`, `gizmo.py` the formula above, `frames.py` the path frames, `laws.py` the rotation laws |
 | `geom/` | Tools without any knowledge of sweeping: `sampling.py` (points and normals on faces), `tracer.py` (curves $f = 0$ on a face), `split.py` (cut faces along them), `fit.py` (splines through functions), `snap.py` (exact directions instead of almost exact ones), `prepare.py` (heal a body), `repair.py` (curves on surfaces that don't fit), `arrange.py` (areas between curves), `sheet.py` (a surface to build faces on), `weld.py` (faces that share their edges) |
-| `engine/` | Builds the solid. `straight.py` has the steps for straight moves. `curved.py` has those for curved paths, with `pieces.py` (the path, exactly along what it nearly is) and `route.py` (slabs), `facing.py` (the body and its angles $\psi$), `envelope.py` (strips and envelopes) and `covers.py` (the point test). For both: `trimmer.py` (the cell method) with `contacts.py` (faces that touch at a corner), `assemble.py` (puts faces together and checks), `boolean.py` (runs Booleans in a process of their own). `walls.py` has the better walls |
+| `engine/` | Builds the solid. `straight.py` has the steps for straight moves and partial turns, with `moves.py` (what a straight move or a turn does to points and faces) and `axis.py` (cuts where curves pass through the axis). `full_turn.py` has the outline of a full turn. `curved.py` has those for curved paths, with `pieces.py` (the path, exactly along what it nearly is) and `route.py` (slabs), `facing.py` (the body and its angles $\psi$), `envelope.py` (strips and envelopes) and `covers.py` (the point test). For both: `trimmer.py` (the cell method) with `contacts.py` (faces that touch at a corner), `assemble.py` (puts faces together and checks), `boolean.py` (runs Booleans in a process of their own). `walls.py` has the better walls |
 | `oracle/` | The point test and the distance to the swept volume. Used by the tests. The engine borrows `field.py`, the distance to a resting solid, for its own check |
-| `api.py` | `solid_sweep()` |
+| `api.py` | `solid_sweep()` and `solid_revolve()` |
 
-`swept_volume()` is the function below `solid_sweep()`. It also returns a report: how many faces were cut, moved and fused, how long each stage took, and how large the fitting error is.
+`swept_volume()` is the function below `solid_sweep()` and `solid_revolve()`. It also returns a report: how many faces were cut, moved and fused, how long each stage took, and how large the fitting error is.
 
 ### What we learned about OCCT
 
@@ -283,12 +334,17 @@ These cost time. Most of them only show when you compare with the point test.
 | `VolumePropertiesGK` never returns for some faces next to a fold, at any accuracy. The adaptive area can take a second per face | where the sign or the size is enough, the engine uses the default. Only flat cells get the exact value, in the helper process with a time limit |
 | The distance between an edge and a solid (`BRepExtrema_DistShapeShape`) can be 0.0002 mm too large | refine it from the place that was found |
 | Intersections lose curves where the parametrisation of a surface stands still | describe the surface differently, see [Folds](#folds) |
+| Distance searches (`BRepExtrema_DistShapeShape`, also the local one) miss the closest point beside an edge where the parametrisation of a surface stands still. The point then seems inside | fit curves so that they never stand still, see [A full turn](#a-full-turn) |
+| Booleans fail where a wall touches the body at a single point, like a surface of revolution with its pole on the axis | not solved yet, see [Where the axis passes through a face](#where-the-axis-passes-through-a-face) |
+| `BRepAlgoAPI_Check` aborts on some correct solids, like a ball turned by 90° about an axis through it | the result is rejected |
+| Intersecting a whole circle with a B-spline face (`IntCurvesFace_ShapeIntersector`) takes 50 ms, a quarter of it 0.15 ms | cast arcs in quarters (`cast_arc()` in `engine/moves.py`) |
+| The splitter keeps curves that end inside an area as `INTERNAL` edges of its face. Revolved, they become faces inside the solid | remove them before revolving |
 
 ## Contributing
 
 Set up the project as described in the [README](../README.md#development).
 
-- **A part that fails:** a `SweepError` with a small example (the body as code or STEP file, and the vector or path) is a useful bug report. A wrong result is an urgent one.
+- **A part that fails:** a `SweepError` with a small example (the body as code or STEP file, and the vector, path or axis and angle) is a useful bug report. A wrong result is an urgent one.
 - **See what happens inside:** `swept_volume(solid, LinearMotion(v), debug="debug")` saves the intermediate shapes as numbered BREP files. Open them with `import_brep()`.
 - **Tests come first.** `tests/fixtures.py` has the bodies and paths. `assert_covers()` checks any result against the definition of the swept volume. A new case is usually one line.
 - **Never return an unchecked solid.** A `SweepError` is better than a solid that is slightly wrong.
@@ -297,10 +353,11 @@ Set up the project as described in the [README](../README.md#development).
 
 ## Roadmap
 
-1. Paths in space without rotation, and freeform faces on curved paths
-2. Rotation: following the path, twist, rotation laws
-3. `solid_sweep()` with all options, and support for `BuildPart`
-4. Exact surfaces in more cases, and speed
+1. Partial turns where the axis passes through a face at a point: an exact construction around those points, so that no Boolean is needed there. And a way to check a ball turned about an axis through it, where `BRepAlgoAPI_Check` aborts now
+2. Paths in space without rotation, and freeform faces on curved paths
+3. Rotation on a path: following it, twist, rotation laws
+4. `solid_sweep()` with all options, and `mode=` for `BuildPart`
+5. Exact surfaces in more cases, and speed
 
 Not planned: bodies that change their size on the way, and moving faces or shells instead of solids.
 

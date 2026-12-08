@@ -18,10 +18,10 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace,
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol
-from OCP.GeomAdaptor import GeomAdaptor_Curve
+from OCP.BRepTools import BRepTools_ReShape
 from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_ON, TopAbs_SOLID
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_INTERNAL, TopAbs_ON, TopAbs_SOLID
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Shell
 from scipy.optimize import minimize_scalar
 import OCP.collections as oc
@@ -33,7 +33,7 @@ from ..geom.sampling import FaceGeometry, interior_points, points_in_sliver
 from ..geom.topo import ShapeMap, explore, unique
 from .assemble import PointCheck, first_correct, unchanged, unify
 from .boolean import fuse
-from .moves import ON_AXIS, Rotation
+from .moves import ON_AXIS, Rotation, cast_arc
 from .result import SweepError, SweepReport, SweepResult
 from .straight import StraightPointTest, _facing, snapped_move, split_along
 
@@ -205,16 +205,20 @@ class _Outline:
         """A flat face across the axis covers a straight piece of the half-plane: from its nearest to its farthest
         point, or from the axis on if the axis passes through it. Its edges can miss parts of that: circles about the
         axis are only points."""
-        points = []
+        heights, lows, highs = [], [], []
         for e in explore(face, TopAbs_EDGE):
             if not BRep_Tool.Degenerated_s(TopoDS.Edge(e)):
                 c = BRepAdaptor_Curve(TopoDS.Edge(e))
-                points.append(np.array([c.Value(float(x)).Coord() for x in np.linspace(c.FirstParameter(), c.LastParameter(), SAMPLES)]))
-        r, z = self.rz(np.vstack(points))
-        height = float(np.median(z))
+                radius = lambda x, c=c: float(self.rz(np.array(c.Value(float(x)).Coord()))[0][0])
+                t = np.linspace(c.FirstParameter(), c.LastParameter(), SAMPLES)
+                r, z = self.rz(np.array([c.Value(float(x)).Coord() for x in t]))
+                heights.append(z)
+                lows.append(_extreme(radius, t, r, 1.0))  # exactly: the images of the edges turn back there
+                highs.append(_extreme(radius, t, r, -1.0))
+        height = float(np.median(np.concatenate(heights)))
         foot = self.point([0.0], [height])[0]
         inside = BRepClass_FaceClassifier(face, gp_Pnt(*foot.tolist()), 1e-7).State() in (TopAbs_IN, TopAbs_ON)
-        low, high = 0.0 if inside else float(r.min()), float(r.max())
+        low, high = 0.0 if inside else min(lows), max(highs)
         if high - low < 1e-9:
             return []
         ends = self.point([low, high], [height, height])
@@ -248,7 +252,7 @@ class _Outline:
         builder.MakeShell(shell)
         for a in kept:
             builder.Add(shell, a)
-        faces = unique(unify(shell), TopAbs_FACE)
+        faces = [_without_loose_edges(f) for f in unique(unify(shell), TopAbs_FACE)]
         solids = [s for f in faces for s in explore(BRepPrimAPI_MakeRevol(f, self.rotation.axis, 2 * math.pi, False).Shape(), TopAbs_SOLID)]
         return solids[0] if len(solids) == 1 else fuse(solids, fuzzy)
 
@@ -281,7 +285,7 @@ class _Meets:
     def __call__(self, point: np.ndarray) -> bool:
         circle = self.rotation.circle(point)
         if circle is not None:
-            self._ray.Perform(GeomAdaptor_Curve(circle), 0.0, 2 * math.pi)
+            cast_arc(self._ray, circle, 0.0, 2 * math.pi)
             if self._ray.NbPnt() > 0:
                 return True
         self._inside.Perform(gp_Pnt(*point.tolist()), 1e-7)
@@ -294,3 +298,25 @@ def _from_polyline(points: np.ndarray, line: np.ndarray) -> np.ndarray:
     ab = b - a
     t = np.clip(np.einsum("pkj,kj->pk", points[:, None] - a, ab) / np.maximum((ab * ab).sum(axis=1), 1e-300), 0.0, 1.0)
     return np.linalg.norm(points[:, None] - (a + t[..., None] * ab), axis=2).min(axis=1)
+
+
+def _extreme(function, t: np.ndarray, values: np.ndarray, sign: float) -> float:
+    """The smallest (sign 1) or largest (sign -1) value of function(t), refined from the best of the samples."""
+    i = int(np.argmin(sign * values))
+    best = float(values[i])
+    if 0 < i < len(t) - 1:
+        found = minimize_scalar(lambda x: sign * function(x), bounds=(t[i - 1], t[i + 1]), method="bounded", options={"xatol": 1e-14 * max(1.0, abs(t[-1] - t[0]))})
+        best = min(best, sign * float(found.fun), key=lambda v: sign * v)
+    return best
+
+
+def _without_loose_edges(face: TopoDS_Face) -> TopoDS_Face:
+    """The face without the edges inside it. Images that end within the outline are kept in the area as INTERNAL edges
+    by the splitter, and revolved, they would become faces inside the solid."""
+    loose = [e for e in explore(face, TopAbs_EDGE) if e.Orientation() == TopAbs_INTERNAL]
+    if not loose:
+        return face
+    reshape = BRepTools_ReShape()
+    for e in loose:
+        reshape.Remove(e)
+    return TopoDS.Face(reshape.Apply(face))

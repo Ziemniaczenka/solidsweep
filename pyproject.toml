@@ -23,7 +23,8 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["tests"]
 addopts = "--dist worksteal"  # with -n: a free process takes waiting tests from a busy one
-# a test that hangs is stopped and the stacks of all threads are printed. 10 minutes: far longer than the engine's own
-# limits, even 3 times as long with -n. A call into OCCT keeps the GIL, so conftest.py adds a hard limit that doesn't need it
+# a test that hangs is stopped and the stacks of all threads are printed. 10 minutes: longer than the engine's own limits,
+# also with -n, where conftest.py makes them up to 3 times as long. A whole sweep then gets 0.9 of this, so it ends with a
+# SweepError first. A call into OCCT keeps the GIL, so conftest.py adds a hard limit that doesn't need it
 timeout = 600
 timeout_method = "thread"
