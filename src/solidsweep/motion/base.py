@@ -13,6 +13,7 @@ Interval = tuple[float, float]
 class MotionKind(Enum):
     STRAIGHT = auto()  # no rotation, constant velocity
     TRANSLATION = auto()  # no rotation
+    ROTATION = auto()  # turning about a fixed axis, and nothing else
     GENERAL = auto()  # rotation present
 
 

@@ -78,8 +78,10 @@ def trace(geometry: FaceGeometry, field: Field, tolerance: float = 1e-7, negligi
     return _Tracer(geometry, field, tolerance, negligible, beside).run()
 
 
-def cut_at_folds(geometry: FaceGeometry, curves: list[TracedCurve], direction: np.ndarray) -> list[TracedCurve]:
+def cut_at_folds(geometry: FaceGeometry, curves: list[TracedCurve], along: np.ndarray | Callable[[np.ndarray], np.ndarray]) -> list[TracedCurve]:
     """Cut silhouette curves where they run along the move.
+
+    along: the direction of the move, or a function that gives it at (N, 3) points
 
     The wall that such a curve sweeps folds back on itself there. One face with a fold in it is something OCCT can't
     intersect. Two faces that meet at the fold are better.
@@ -90,28 +92,30 @@ def cut_at_folds(geometry: FaceGeometry, curves: list[TracedCurve], direction: n
     result = []
     for curve in curves:
         t = np.linspace(curve.first, curve.last, 401)
-        side = _side_of_move(geometry, curve, direction, t)
+        side = _side_of_move(geometry, curve, along, t)
         change = np.flatnonzero((side[:-1] > 0) != (side[1:] > 0))
         lo, hi = t[change], t[change + 1]
         for _ in range(50 if len(change) else 0):
             middle = (lo + hi) / 2
-            same = (_side_of_move(geometry, curve, direction, middle) > 0) == (side[change] > 0)
+            same = (_side_of_move(geometry, curve, along, middle) > 0) == (side[change] > 0)
             lo, hi = np.where(same, middle, lo), np.where(same, hi, middle)
         folds = [f for f in (lo + hi) / 2 if min(_chord(curve, curve.first, f), _chord(curve, f, curve.last)) > 1e-4]
-        result += _cut_curve(curve, folds) if folds else [curve]
+        result += cut_curve(curve, folds) if folds else [curve]
     return result
 
 
-def _side_of_move(geometry: FaceGeometry, curve: TracedCurve, direction: np.ndarray, t: np.ndarray) -> np.ndarray:
-    """Sine of the angle from the curve to the move. Both lie in the surface, so it has a sign."""
-    tangents, uv = np.empty((len(t), 3)), np.empty((len(t), 2))
+def _side_of_move(geometry: FaceGeometry, curve: TracedCurve, along, t: np.ndarray) -> np.ndarray:
+    """Sine of the angle from the curve to the move (times its speed, for a turn). Both lie in the surface, so it has a sign."""
+    tangents, uv, points = np.empty((len(t), 3)), np.empty((len(t), 2)), np.empty((len(t), 3))
     p, d = gp_Pnt(), gp_Vec()
     for i, x in enumerate(t.tolist()):
         curve.curve.D1(x, p, d)
         tangents[i] = d.X(), d.Y(), d.Z()
+        points[i] = p.X(), p.Y(), p.Z()
         at = curve.pcurve.Value(x)
         uv[i] = at.X(), at.Y()
     normals = geometry.evaluate(uv)[1]
+    direction = along(points) if callable(along) else along
     return (np.cross(tangents, direction) * normals).sum(axis=1) / np.maximum(np.linalg.norm(tangents, axis=1), 1e-300)
 
 
@@ -119,7 +123,8 @@ def _chord(curve: TracedCurve, a: float, b: float) -> float:
     return curve.curve.Value(float(a)).Distance(curve.curve.Value(float(b)))
 
 
-def _cut_curve(curve: TracedCurve, at: list[float]) -> list[TracedCurve]:
+def cut_curve(curve: TracedCurve, at: list[float]) -> list[TracedCurve]:
+    """The pieces of a curve between these parameters. The cuts become nodes inside the face."""
     ends = []
     for t in at:
         p, q = curve.curve.Value(float(t)), curve.pcurve.Value(float(t))

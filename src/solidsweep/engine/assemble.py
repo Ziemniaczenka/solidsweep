@@ -112,6 +112,17 @@ class Covered(Protocol):
     def surely(self, points: np.ndarray) -> np.ndarray: ...  # slow, by other means
 
 
+def unchanged(body: Solid, report: SweepReport) -> SweepResult:
+    """The body itself, for a move that takes it onto itself: a turn about its own axis of revolution. It is checked
+    like every result, but there is nothing to compare."""
+    with report.timed("validate"):
+        if not BRepCheck_Analyzer(body.wrapped).IsValid():
+            raise SweepError("the body isn't valid (BRepCheck)")
+        if crossing := self_intersections(body.wrapped):
+            raise SweepError(f"the body crosses itself (BRepAlgoAPI_Check: {crossing})")
+    return SweepResult(Solid(body.wrapped), report)
+
+
 def first_correct(ways: Iterable[Iterator[TopoDS_Shape]], points: "PointCheck", clean: bool, report: SweepReport, dump: Dump) -> SweepResult:
     """Try the shapes that the ways propose, one after the other, until one passes all checks. See problem_with()"""
     reasons = []

@@ -31,7 +31,7 @@ class SweptOracle:
     def _speed(self, y: np.ndarray) -> np.ndarray:
         """Highest speed of every point's inverse trajectory."""
         omega, v = self.motion.body_velocity(self._dense)
-        if self.motion.kind != MotionKind.GENERAL:
+        if self.motion.kind in (MotionKind.STRAIGHT, MotionKind.TRANSLATION):  # the same speed everywhere
             return np.full(len(y), np.linalg.norm(v, axis=1).max() * (1 + 1e-9))
         rotation, shift = self.motion.poses(self._dense)
         highest = np.zeros(len(y))

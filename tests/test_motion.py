@@ -7,7 +7,17 @@ import numpy as np
 import pytest
 from build123d import *
 
-from solidsweep.motion import LinearMotion, Motion, MotionKind, PathMotion, SweepOrientation, angles, gizmo_axes, keyframes
+from solidsweep.motion import (
+    LinearMotion,
+    Motion,
+    MotionKind,
+    PathMotion,
+    RevolveMotion,
+    SweepOrientation,
+    angles,
+    gizmo_axes,
+    keyframes,
+)
 from solidsweep.motion.rotations import about, rotation_angle
 
 FIXED, FOLLOW = SweepOrientation.FIXED, SweepOrientation.FOLLOW
@@ -31,6 +41,20 @@ def cases():
     yield pytest.param(lambda: PathMotion(fx.quarter_arc(), rotation=keyframes([(0, 0), (0.5, 30), (1, 90)], axis="Z")), id="keyframes")
 
 
+H = 2e-5
+
+
+def assert_velocity_is_right(motion, t):
+    """body_velocity() against central differences of the trajectories of a few body points."""
+    x = np.array([[0, 0, 0], [20, 0, 0], [5, -12, 7.0]])
+    (ra, da), (rb, db), (r, _) = motion.poses(t - H), motion.poses(t + H), motion.poses(t)
+    world = (np.einsum("nij,pj->npi", rb, x) + db[:, None] - np.einsum("nij,pj->npi", ra, x) - da[:, None]) / (2 * H)
+    omega, v = motion.body_velocity(t)
+    body = np.cross(omega[:, None], x) + v[:, None]
+    error = np.linalg.norm(np.einsum("nij,npj->npi", r, body) - world, axis=-1)
+    assert error.max() < 1e-6 * np.linalg.norm(world, axis=-1).max()
+
+
 @pytest.mark.parametrize("make", list(cases()))
 def test_every_motion(make):
     motion = make()
@@ -42,17 +66,11 @@ def test_every_motion(make):
     assert np.allclose(np.linalg.det(rotation), 1)
 
     # velocity of body points against central differences of their trajectories, not over break points and path knots
-    marks, h = motion.breakpoints(), 2e-5
+    marks = motion.breakpoints()
     side = lambda t: (np.searchsorted(marks, t), np.searchsorted(motion.track.knots, motion.s_at(t)))
     t = T[1:-1]
-    t = t[np.all([a == b for a, b in zip(side(t - 1.5 * h), side(t + 1.5 * h))], axis=0)]
-    x = np.array([[0, 0, 0], [20, 0, 0], [5, -12, 7.0]])
-    (ra, da), (rb, db), (r, _) = motion.poses(t - h), motion.poses(t + h), motion.poses(t)
-    world = (np.einsum("nij,pj->npi", rb, x) + db[:, None] - np.einsum("nij,pj->npi", ra, x) - da[:, None]) / (2 * h)
-    omega, v = motion.body_velocity(t)
-    body = np.cross(omega[:, None], x) + v[:, None]
-    error = np.linalg.norm(np.einsum("nij,npj->npi", r, body) - world, axis=-1)
-    assert error.max() < 1e-6 * np.linalg.norm(world, axis=-1).max()
+    t = t[np.all([a == b for a, b in zip(side(t - 1.5 * H), side(t + 1.5 * H))], axis=0)]
+    assert_velocity_is_right(motion, t)
 
     for b in motion.breakpoints():  # continuous
         (ra, rb), (da, db) = motion.poses(np.array([b - 1e-9, b + 1e-9]))
@@ -178,6 +196,26 @@ def test_turning():
     assert PathMotion(fx.corner_polyline()).turning(0, 1) == pytest.approx(0)
 
 
+@pytest.mark.parametrize("degrees", [90, -135, 360])
+def test_revolve_motion(degrees):
+    axis = Axis((3, -2, 1), (1, 2, 2))
+    motion = RevolveMotion(axis, degrees)
+    assert isinstance(motion, Motion) and motion.kind == MotionKind.ROTATION and motion.full == (degrees == 360)
+    rotation, shift = motion.poses(T)
+    assert np.allclose(rotation[0], np.eye(3), atol=1e-12) and np.allclose(shift[0], 0, atol=1e-12)
+    assert abs(rotation - about(np.array(tuple(axis.direction)), np.radians(degrees) * T)).max() < 1e-12
+    assert_velocity_is_right(motion, T[1:-1])
+
+    on_axis = np.array([tuple(axis.position + k * axis.direction) for k in (-5, 0, 7)])  # stays put
+    assert abs(np.einsum("nij,pj->npi", rotation, on_axis) + shift[:, None] - on_axis).max() < 1e-12
+    x = Vector(5, -12, 7)  # turns the way build123d turns shapes. Vector.rotate() would turn about a parallel axis through the origin
+    for t in (0.3, 1.0):
+        want = np.array(tuple(Vertex(x).rotate(axis, degrees * t).center()))
+        rotation, shift = motion.poses(np.array([t]))
+        assert abs(rotation[0] @ tuple(x) + shift[0] - want).max() < 1e-12
+        assert abs(np.array(tuple((motion.location(t) * Location(x)).position)) - want).max() < 1e-12
+
+
 @pytest.mark.parametrize(
     "make, message",
     [
@@ -191,8 +229,15 @@ def test_turning():
         (lambda: PathMotion(fx.planar_spline(), FOLLOW, frame_method=FrameMethod.FRENET), "FRENET"),
         (lambda: PathMotion(Line((0, 0, 0), (0, 0, 9)), FOLLOW, up=(0, 0, 1)), "parallel to `up`"),
         (lambda: angles(order="XXZ"), "order"),
+        (lambda: RevolveMotion(Axis.Z, 0), "between -360 and 360"),
+        (lambda: RevolveMotion(Axis.Z, -400), "between -360 and 360"),
     ],
 )
 def test_clear_errors(make, message):
     with pytest.raises(ValueError, match=message):
         make()
+
+
+def test_revolve_needs_an_axis():
+    with pytest.raises(TypeError, match="must be a build123d Axis"):
+        RevolveMotion((0, 0, 1), 90)

@@ -1,13 +1,14 @@
-"""The swept volume of a straight move.
+"""The swept volume of a straight move, or of a turn about a fixed axis by less than 360 degrees.
 
-Looking along the move, every face is front (it moves outwards), back, or sliding in its own surface. Curved faces
+In both, every point of the body runs along a path that doesn't change (moves.py), so the silhouette stays where it
+is. Seen along the move, every face is front (it moves outwards), back, or sliding in its own surface. Curved faces
 are cut first, where they turn from front to back. Then
-    swept volume = body + prisms of the front pieces.
-All prisms are made in one go, so neighbours share their walls. A shared wall cancels, and so does the piece
-itself between the body and its prism. What is left closes exactly: no Boolean, no sewing.
+    swept volume = body + sweeps of the front pieces: prisms for a straight move, revolved pieces for a turn.
+All are made in one go, so neighbours share their walls. A shared wall cancels, and so does the piece
+itself between the body and its sweep. What is left closes exactly: no Boolean, no sewing.
 
-That works as long as the prisms only touch the body at their own piece. Pieces that run into the body (inside a
-hole or a gap) or whose walls slide along it are kept out, and fused afterwards.
+That works as long as the sweeps only touch the body at their own piece. Pieces that run into the body (inside a
+hole or a gap, or all around the axis) or whose walls slide along it are kept out, and fused afterwards.
 
 If no result passes the checks, the cell method takes over (trimmer.py).
 """
@@ -22,10 +23,11 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
-from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Vec
+from OCP.Bnd import Bnd_Box
+from OCP.BRepBndLib import BRepBndLib
+from OCP.gp import gp_Pnt
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_OUT, TopAbs_SOLID
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_OUT, TopAbs_SOLID, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS, TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
 from .. import deadline
@@ -34,13 +36,15 @@ from ..geom.measure import volume
 from ..geom.prepare import largest_tolerance, prepare
 from ..geom.sampling import FaceGeometry, interior_points
 from ..geom.snap import almost_parallel, snap
-from ..geom.split import SplitBody, SplitError, split_body, split_faces
+from ..geom.split import SplitBody, SplitError, split_faces
 from ..geom.topo import ShapeMap, compound, explore, unique
-from ..geom.tracer import TraceError, cut_at_folds
+from ..geom.tracer import TraceError, TracedCurve, cut_at_folds, trace
 from ..oracle.field import BodyField
-from .assemble import PointCheck, cancel_pairs, first_correct, self_intersections, solid_from_faces, unify
+from .assemble import PointCheck, cancel_pairs, first_correct, self_intersections, solid_from_faces, unchanged, unify
+from .axis import cut_at_axis
 from .boolean import fuse
 from .facing import Special
+from .moves import Move, Rotation, Translation
 from .result import OCCT_ERRORS, SweepError, SweepReport, SweepResult
 from .trimmer import cell_method
 from .walls import improve_wall, turn_plane
@@ -50,7 +54,7 @@ FLAT = 1e-9  # |normal . direction| below this: sliding
 
 def sweep_straight(
     body: Solid,
-    vector: np.ndarray,
+    move: np.ndarray | Move,
     tolerance: float,
     clean: bool,
     report: SweepReport,
@@ -59,39 +63,35 @@ def sweep_straight(
     moved: float = 0.0,
     max_gap: float | None = None,
 ) -> SweepResult:
-    """Everything `body` covers when it moves by `vector`.
+    """Everything `body` covers when it moves by `move`: a vector, a Translation, or a Rotation by less than a full turn.
 
     method: "fuse" or "cells" uses only this way. None: first one, then the other
-    moved: how far `vector` already is from the real move, at most (mm)
+    moved: how far `move` already is from the real move, at most (mm)
     max_gap: see swept_volume()
     """
     report.intervals, report.body_faces = [(0.0, 1.0)], len(unique(body.wrapped, TopAbs_FACE))
     with report.timed("prepare"):
         solid = prepare(body)
-        special = Special([FaceGeometry(f) for f in unique(solid, TopAbs_FACE)]).all
-        vector = snap(vector, special, tolerance - moved)
-        length = float(np.linalg.norm(vector))
-        direction = vector / length
-        report.warn_if_almost_parallel(almost_parallel(direction, special))
+        move = snapped_move(move, solid, tolerance - moved, report)
         fuzzy = max(tolerance, largest_tolerance(solid))
         if fuzzy > tolerance:
             report.warnings.append(f"the body's own tolerance is {fuzzy:.2g} mm, larger than the one asked for")
     dump("body", solid)
     with report.timed("split"):
-        try:
-            split = split_body(solid, lambda points, normals: normals @ direction, tolerance / 10, negligible=tolerance / 2)
-        except (TraceError, SplitError) as problem:
-            raise SweepError(f"the body can't be cut along its silhouette: {problem}") from problem
+        split = split_along(unique(solid, TopAbs_FACE), move, tolerance)
         report.fit_error = max((c.error for curves in split.curves for c in curves), default=0.0)
-        plain = _Pieces.of(split.faces, vector, tolerance)
+        plain = _Pieces.of(split.faces, move, tolerance)
     if 1 not in plain.sides:
+        if isinstance(move, Rotation):  # a body of revolution about the axis: it covers only itself
+            return unchanged(body, report)
         raise SweepError("no face of the body looks along the move")
     with report.timed("merge"):
         merged = plain.without_helper_cuts(tolerance) if clean else None
     candidates = (merged or plain).outside()
 
     with report.timed("validate"):
-        points = PointCheck(StraightPointTest(body, vector), 10 * fuzzy, candidates, max_gap)
+        points = PointCheck(StraightPointTest(body, move), 10 * fuzzy, candidates, max_gap)
+
     ways = []
     if method != "cells":
         ways += [_glue_and_fuse(p, fuzzy, report, dump) for p in (merged, plain) if p]
@@ -101,42 +101,79 @@ def sweep_straight(
     return first_correct(ways, points, clean, report, dump)
 
 
+def snapped_move(move: np.ndarray | Move, solid, limit: float, report: SweepReport) -> Move:
+    """The move made exact where it nearly is, moving no point by more than `limit`. See snap.py and Rotation.snapped()."""
+    move = move if isinstance(move, (Translation, Rotation)) else Translation(move)
+    geometry = [FaceGeometry(f) for f in unique(solid, TopAbs_FACE)]
+    special = Special(geometry).all
+    if isinstance(move, Translation):
+        move = Translation(snap(move.vector, special, limit))
+    else:
+        vertices = np.array([BRep_Tool.Pnt_s(TopoDS.Vertex(v)).Coord() for v in unique(solid, TopAbs_VERTEX)]).reshape(-1, 3)
+        move = move.snapped(geometry, special, vertices, box_corners(solid), limit)
+    report.warn_if_almost_parallel(almost_parallel(move.direction, special))
+    return move
+
+
+def box_corners(shape) -> np.ndarray:
+    """(8, 3) corners of a box around the shape."""
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    low, high = np.array(box.CornerMin().Coord()), np.array(box.CornerMax().Coord())
+    return np.array([[(low, high)[i][0], (low, high)[j][1], (low, high)[k][2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)])
+
+
+def split_along(faces: list[TopoDS_Face], move: Move, tolerance: float, curves: list[list[TracedCurve]] | None = None) -> SplitBody:
+    """The faces cut along their silhouettes (traced, if no curves are given), and at the axis of a turn."""
+    try:
+        if curves is None:
+            curves = [trace(FaceGeometry(f), move.field, tolerance / 10, tolerance / 2) for f in faces]
+        nodes = []
+        if isinstance(move, Rotation):
+            curves, nodes = cut_at_axis(faces, curves, move)
+        return split_faces(faces, curves, nodes)
+    except (TraceError, SplitError) as problem:
+        raise SweepError(f"the body can't be cut along its silhouette: {problem}") from problem
+
+
 @dataclass
 class _Pieces:
     """The faces of the body, cut along the silhouettes, and their prisms."""
 
     faces: list[TopoDS_Face]
     sides: list[int]  # 1 front, -1 back, 0 sliding
-    vector: np.ndarray
+    move: Move
 
     @staticmethod
-    def of(faces: list[TopoDS_Face], vector: np.ndarray, tolerance: float) -> "_Pieces":
-        length = np.linalg.norm(vector)
-        return _Pieces(faces, [_facing(f, vector / length, length, tolerance) for f in faces], vector)
+    def of(faces: list[TopoDS_Face], move: np.ndarray | Move, tolerance: float) -> "_Pieces":
+        move = move if isinstance(move, (Translation, Rotation)) else Translation(move)
+        return _Pieces(faces, [_facing(f, move, tolerance) for f in faces], move)
 
     @property
     def front(self) -> list[TopoDS_Face]:
         return [f for f, s in zip(self.faces, self.sides) if s > 0]
 
     @cached_property
-    def _extrusion(self) -> BRepPrimAPI_MakePrism:
-        operation = BRepPrimAPI_MakePrism(compound(self.front), gp_Vec(*map(float, self.vector)), False, True)
+    def _extrusion(self):
+        operation = self.move.sweep(compound(self.front))
         for wall in unique(operation.Shape(), TopAbs_FACE):
             turn_plane(wall)
         return operation
 
     @cached_property
     def prisms(self) -> list[TopoDS_Solid]:
-        """One per front piece. Neighbours share their wall, and each shares its base with the piece."""
+        """One sweep per front piece. Neighbours share their wall, and each shares its base with the piece."""
         return _prism_per_piece(self._extrusion.Shape(), self.front)
 
     def improve_walls(self) -> bool:
-        """Give walls better surfaces where silhouettes run along the move or nearly so. True if there are any."""
+        """Give walls better surfaces where silhouettes run along a straight move or nearly so. True if there are any."""
+        if not isinstance(self.move, Translation):
+            return False
         improved = False
         for edge in ShapeMap(e for f in self.front for e in explore(f, TopAbs_EDGE)).shapes:
             if not BRep_Tool.Degenerated_s(edge):
                 for wall in self._extrusion.Generated(edge):
-                    improved |= improve_wall(TopoDS.Face(wall), TopoDS.Edge(edge), self.vector)
+                    improved |= improve_wall(TopoDS.Face(wall), TopoDS.Edge(edge), self.move.vector)
         return improved
 
     def everything(self) -> list[TopoDS_Face]:
@@ -160,7 +197,7 @@ class _Pieces:
             faces = unique(after, TopAbs_FACE)
             if len(faces) == len(self.faces) or not BRepCheck_Analyzer(after).IsValid() or abs(volume(after) / volume(before) - 1) > 1e-9:
                 return None
-            merged = _Pieces.of(faces, self.vector, tolerance)
+            merged = _Pieces.of(faces, self.move, tolerance)
             return merged if set(merged.sides) == set(self.sides) else None
         except (SweepError, *OCCT_ERRORS):
             return None
@@ -173,8 +210,7 @@ def _glue_and_fuse(pieces: _Pieces, fuzzy: float, report: SweepReport, dump: Dum
     with report.timed("prisms"):
         prisms = pieces.prisms
     with report.timed("contacts"):
-        length = np.linalg.norm(pieces.vector)
-        contacts = Contacts(pieces.faces, pieces.sides, pieces.vector / length, length).blocked
+        contacts = Contacts(pieces.faces, pieces.sides, pieces.move).blocked
         blocked = [b for b, s in zip(contacts, pieces.sides) if s > 0]
     free = [p for p, b in zip(prisms, blocked) if not b]
     meeting = [p for p, b in zip(prisms, blocked) if b]
@@ -207,10 +243,11 @@ def _glue_everything(pieces: _Pieces, report: SweepReport) -> Iterator[TopoDS_Sh
 
 def _cells(split: SplitBody, pieces: _Pieces, points: PointCheck, fuzzy: float, tolerance: float, report: SweepReport, dump: Dump) -> Iterator[TopoDS_Shape]:
     """The cell method, first with walls that OCCT can intersect better."""
-    direction = pieces.vector / np.linalg.norm(pieces.vector)
+    move = pieces.move
+    along = move.direction if isinstance(move, Translation) else move.velocity
     with report.timed("split"):
-        curves = [cut_at_folds(FaceGeometry(f), c, direction) for f, c in zip(split.parents, split.curves)]
-        better = _Pieces.of(split_faces(split.parents, curves).faces if curves != split.curves else split.faces, pieces.vector, tolerance)
+        curves = [cut_at_folds(FaceGeometry(f), c, along) for f, c in zip(split.parents, split.curves)]
+        better = _Pieces.of(split_along(split.parents, move, tolerance, curves).faces if curves != split.curves else split.faces, move, tolerance)
         better = better.without_helper_cuts(tolerance) or better
         changed = better.improve_walls() or len(better.faces) != len(pieces.faces)
     report.pieces, report.front = len(better.faces), len(better.front)
@@ -220,15 +257,15 @@ def _cells(split: SplitBody, pieces: _Pieces, points: PointCheck, fuzzy: float, 
     yield from cell_method(versions, points, fuzzy, report)
 
 
-def _facing(face: TopoDS_Face, direction: np.ndarray, length: float, tolerance: float) -> int:
+def _facing(face: TopoDS_Face, move: Move, tolerance: float) -> int:
     """1 front, -1 back, 0 sliding (or so nearly that the move doesn't leave the surface by more than the tolerance)."""
     geometry = FaceGeometry(face)
     uv = interior_points(geometry)
     if not len(uv):
         return 0
-    values = geometry.evaluate(uv)[1] @ direction
+    values = move.field(*geometry.evaluate(uv))
     low, high = values.min(), values.max()
-    if max(-low, high) < max(FLAT, 0.01 * tolerance / length):
+    if max(-low, high) < max(FLAT, 0.01 * tolerance / move.reach):
         return 0
     front = float((values > 0).mean())
     if min(-low, high) > 1e-5 and 0.3 < front < 0.7:  # less on one side: a strip that was left out because it hardly matters
@@ -252,13 +289,15 @@ def _prism_per_piece(shape, front: list[TopoDS_Face]) -> list[TopoDS_Solid]:
 class Contacts:
     """Which front pieces meet the body again on their way?
 
-    Found with rays along the move, from points on faces and edges. Such samples can miss something small. That is
-    noticed later, when the result is checked.
+    Found with rays along the move (arcs for a turn), from points on faces and edges. Such samples can miss something
+    small. That is noticed later, when the result is checked.
     """
 
-    def __init__(self, pieces: list[TopoDS_Face], sides: list[int], direction: np.ndarray, length: float):
-        self.pieces, self.sides, self.direction, self.length = ShapeMap(pieces), sides, direction, length
-        self.start = min(0.01, length / 10)  # everything touches itself at the start: look from a bit farther on
+    START = 0.01  # mm. Everything touches itself at the start: look from a bit farther on
+
+    def __init__(self, pieces: list[TopoDS_Face], sides: list[int], move: np.ndarray | Move):
+        self.pieces, self.sides = ShapeMap(pieces), sides
+        self.move = move if isinstance(move, (Translation, Rotation)) else Translation(move)
         self._ray = IntCurvesFace_ShapeIntersector()
         self._ray.Load(compound(pieces), 1e-7)
         self._classifier = BRepClass3d_SolidClassifier(solid_from_faces(pieces))
@@ -277,7 +316,10 @@ class Contacts:
                 continue
             geometry = FaceGeometry(self.pieces.shapes[i])
             points, normals = geometry.evaluate(interior_points(geometry)[:24])
-            for p in points[abs(normals @ self.direction) > 0.02]:  # at flatter angles a ray still touches its own face
+            along = self.move.velocity(points)
+            speed = np.linalg.norm(along, axis=1)
+            steep = (abs((normals * along).sum(axis=1)) > 0.02 * speed) & (speed > 0)  # at flatter angles a ray still touches its own face
+            for p in points[steep]:
                 self._look(p, i, side)
 
     def _from_edges(self, users: dict[int, set[int]]) -> None:
@@ -308,7 +350,8 @@ class Contacts:
     def _look(self, p: np.ndarray, piece: int | None, way: int) -> None:
         """Forwards from a front piece: hitting anything blocks it. Backwards from an obstacle: that blocks the front
         piece it would be hit by."""
-        self._ray.Perform(gp_Lin(gp_Pnt(*map(float, p)), gp_Dir(*map(float, way * self.direction))), self.start, self.length + 1e-5)
+        if not self.move.cast(self._ray, p, way, skip=self.START, beyond=1e-5):
+            return
         hits = range(1, self._ray.NbPnt() + 1)
         if not hits:
             return
@@ -321,8 +364,8 @@ class Contacts:
 
     def _slides(self, edge: int) -> bool:
         for p in _points_on(self.edges.shapes[edge])[1::2]:
-            for away in (self.start, *(self.length * np.array([0.13, 0.37, 0.61, 0.83, 1.0]))):
-                self._classifier.Perform(gp_Pnt(*map(float, p + away * self.direction)), 1e-7)
+            for q in self.move.carry(p, [self.move.skip(p, self.START), 0.13, 0.37, 0.61, 0.83, 1.0]):
+                self._classifier.Perform(gp_Pnt(*map(float, q)), 1e-7)
                 if self._classifier.State() != TopAbs_OUT:
                     return True
         return False
@@ -336,11 +379,11 @@ def _points_on(edge, count: int = 7) -> np.ndarray:
 
 
 class StraightPointTest:
-    """Is a point covered by the straight move? Exactly if a line back along the move meets the resting body."""
+    """Is a point covered by the move? Exactly if its path back to where the move started (a line, or an arc about
+    the axis) meets the resting body."""
 
-    def __init__(self, body: Solid, vector: np.ndarray):
-        self._vector, self._length = vector, float(np.linalg.norm(vector))
-        self._back = gp_Dir(*map(float, -vector))
+    def __init__(self, body: Solid, move: np.ndarray | Move):
+        self._move = move if isinstance(move, (Translation, Rotation)) else Translation(move)
         self._ray = IntCurvesFace_ShapeIntersector()
         self._ray.Load(body.wrapped, 1e-9)
         self._field = BodyField(body, rough=True)
@@ -349,14 +392,18 @@ class StraightPointTest:
         result = self._field.inside(points)
         for i in np.flatnonzero(~result):
             deadline.check()
-            self._ray.Perform(gp_Lin(gp_Pnt(*points[i].tolist()), self._back), 0.0, self._length)
-            result[i] = self._ray.NbPnt() > 0
+            result[i] = self._move.cast(self._ray, points[i], -1) and self._ray.NbPnt() > 0
         return result
 
     def surely(self, points: np.ndarray) -> np.ndarray:
-        """The distance from the whole line to the body, instead of an intersection."""
+        """The distance from the whole path to the body, instead of an intersection."""
         result = self._field.inside(points)
+        move = self._move
         for i in np.flatnonzero(~result):
             deadline.check()
-            result[i] = self._field.line_distance(points[i], points[i] - self._vector) <= 0
+            p = points[i]
+            if isinstance(move, Translation):
+                result[i] = self._field.line_distance(p, p - move.vector) <= 0
+            elif (path := move.path(p, -1)) is not None:
+                result[i] = self._field.path_distance(path, lambda x, p=p: move.carry(p, -x), move.path_length(p)) <= 0
         return result

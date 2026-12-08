@@ -291,6 +291,17 @@ class BodyField:
         low, high = np.clip(t - reach, 0, 1), np.clip(t + reach, 0, 1)
         return float(min(distance(None, np.array([t])).min(), minimum(distance, low, high, np.full(4, 1e-6 / length)).min()))
 
+    def path_distance(self, path, at, length: float) -> float:
+        """Smallest signed distance between the solid and the points at(x), x from 0 to 1, which run along the edge
+        `path` with its parameter growing evenly. As line_distance(), for any path (mm long)."""
+        found = BRepExtrema_DistShapeShape(path, self.shape).PointOnShape1(1)
+        x = np.linspace(0.0, 1.0, 2001)
+        t = float(x[np.linalg.norm(at(x) - [found.X(), found.Y(), found.Z()], axis=1).argmin()])
+        distance = lambda i, x: self.exact(at(x))
+        reach = np.array([0.3, 0.03, 0.003, 1e-4]) * self.diagonal / length
+        low, high = np.clip(t - reach, 0, 1), np.clip(t + reach, 0, 1)
+        return float(min(distance(None, np.array([t])).min(), minimum(distance, low, high, np.full(4, 1e-6 / length)).min()))
+
     def _to_face(self, p: gp_Pnt, face: int, uv: list[float], limit: float) -> tuple[float, tuple[float, float] | None]:
         """Distance to a face, and (u, v) of the closest point if it lies inside the face, not on its border.
 

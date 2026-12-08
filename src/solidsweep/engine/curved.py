@@ -30,7 +30,7 @@ from ..geom.sampling import FaceGeometry, interior_points, points_in_sliver
 from ..geom.snap import almost_parallel
 from ..geom.split import SplitBody, SplitError, split_faces
 from ..geom.topo import unique
-from ..geom.tracer import CurveEnd, TracedCurve, TraceError, _cut_curve, trace
+from ..geom.tracer import CurveEnd, TracedCurve, TraceError, cut_curve, trace
 from ..geom.weld import CLOSE, Use, Weld
 from ..motion.gizmo import GizmoMotion
 from .assemble import PointCheck, first_correct, solid_from_faces
@@ -240,7 +240,7 @@ class Boundary:
             return np.array([(p.X(), p.Y()) for p in (curve.pcurve.Value(float(v)) for v in x)])
 
         at = self._special(face, uv, curve.first, curve.last, before, after, corner)
-        return _cut_curve(curve, at) if at else [curve]
+        return cut_curve(curve, at) if at else [curve]
 
     def _nodes_on_borders(self, i: int, angle: float, before: Slab | None, after: Slab | None, corner: bool) -> list[CurveEnd]:
         """The same for a silhouette that runs along an edge of the face."""
