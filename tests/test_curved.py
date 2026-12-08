@@ -244,7 +244,8 @@ def test_solid_sweep():
         (lambda: solid_sweep(fx.box(), fx.helix()), NotImplementedError, "in a plane"),
         (lambda: solid_sweep(fx.box(), fx.spline_3d()), NotImplementedError, "in a plane"),
         (lambda: swept_volume(fx.box(), PathMotion(fx.quarter_arc(), SweepOrientation.FOLLOW)), NotImplementedError, "without rotation"),
-        (lambda: solid_sweep(fx.nurbs_blob(), fx.quarter_arc()), SweepError, "freeform"),
+        (lambda: solid_sweep(fx.nurbs_blob(), fx.quarter_arc()), SweepError, r"freeform face \(B-spline\) near \("),
+        (lambda: solid_sweep(fx.torus(), Rot(90, 0, 0) * fx.quarter_arc()), SweepError, "a torus near .* axis isn't perpendicular"),
     ],
 )
 def test_clear_errors(call, error, message):

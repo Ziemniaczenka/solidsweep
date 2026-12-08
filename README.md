@@ -21,7 +21,7 @@ The result has real faces (planes, cylinders, splines...), not a stack of copies
 | | |
 | --- | --- |
 | Straight moves of any solid | works |
-| Curved paths in one plane, with corners if you like. The body keeps its orientation | works for bodies of planes, cylinders, cones and spheres, see [below](#limits-on-curved-paths) |
+| Curved paths in one plane, with corners if you like. The body keeps its orientation | **beta**: works for bodies of planes, cylinders, cones and spheres, see [below](#limits-on-curved-paths) |
 | Paths in space, like a helix | planned |
 | Rotation on the way: following the path, twist, free rotation | planned |
 | Adding the result to a `BuildPart` by itself | planned: use `add()` for now |
@@ -34,9 +34,11 @@ The result has real faces (planes, cylinders, splines...), not a stack of copies
 
 ### Limits on curved paths
 
+Curved paths are a beta: what works is tested as thoroughly as straight moves, but not every kind of face works yet.
+
 These raise a `SweepError`:
 
-- freeform faces while the path is curved (lofts, for example). Fillets around a hole are tori, and work only if the hole is perpendicular to the plane of the path. Straight parts of a path have no such limit
+- freeform faces while the path is curved (lofts, for example). Fillets around a hole are tori, and work only if the hole is perpendicular to the plane of the path. Straight parts of a path have no such limit. The error comes within seconds and says which face it is
 - a ball that is larger than the bend radius of a spline. On an arc it works
 - some parts with small chamfers that are bent less than the path. The error says where. A slightly different path can help
 

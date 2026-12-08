@@ -12,7 +12,10 @@ import numpy as np
 from OCP.Geom import (
     Geom_Circle, Geom_ConicalSurface, Geom_Curve, Geom_CylindricalSurface, Geom_Line, Geom_Plane, Geom_Surface, Geom_SurfaceOfLinearExtrusion, Geom_SurfaceOfRevolution, Geom_ToroidalSurface,
 )  # fmt: skip
-from OCP.GeomAbs import GeomAbs_BSplineCurve, GeomAbs_Circle, GeomAbs_Cone, GeomAbs_Line, GeomAbs_Sphere, GeomAbs_Torus
+from OCP.GeomAbs import (
+    GeomAbs_BezierSurface, GeomAbs_BSplineCurve, GeomAbs_BSplineSurface, GeomAbs_Circle, GeomAbs_Cone, GeomAbs_Line, GeomAbs_OffsetSurface,
+    GeomAbs_Sphere, GeomAbs_SurfaceOfExtrusion, GeomAbs_SurfaceOfRevolution, GeomAbs_Torus,
+)
 from OCP.GeomAdaptor import GeomAdaptor_Curve
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Vec
 from scipy.interpolate import BSpline
@@ -433,4 +436,27 @@ def envelopes(face: MovingFace, slab: Slab, psi: Callable) -> list:
         return [s for s in sheets if s.fit is not None]
     if face.kind == "round":
         return [Round(face, slab, side) for side in ((1.0,) if g.type == GeomAbs_Sphere else (1.0, -1.0))]
-    raise SweepError("a freeform face on a curved path isn't possible yet")
+    raise SweepError(_not_possible(face))
+
+
+_KINDS = {
+    GeomAbs_Torus: "a torus",
+    GeomAbs_SurfaceOfRevolution: "a surface of revolution",
+    GeomAbs_BSplineSurface: "a freeform face (B-spline)",
+    GeomAbs_BezierSurface: "a freeform face (Bezier)",
+    GeomAbs_SurfaceOfExtrusion: "an extruded face",
+    GeomAbs_OffsetSurface: "an offset face",
+}
+
+
+def _not_possible(face: MovingFace) -> str:
+    """Which face, and what does work instead."""
+    g = face.geometry
+    x, y, z = g.evaluate((g.low + g.size / 2)[None])[0][0]
+    what = f"{_KINDS.get(g.type, 'a freeform face')} near ({x:.4g}, {y:.4g}, {z:.4g}) can't be swept along a curved path yet"
+    if g.type in (GeomAbs_Torus, GeomAbs_SurfaceOfRevolution):
+        what += (
+            ", because its axis isn't perpendicular to the plane of the path. Fillets around holes and rounded corners "
+            "are tori: they work when the hole or corner is perpendicular to that plane"
+        )
+    return what + ". Straight moves work with any face"
