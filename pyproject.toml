@@ -10,7 +10,7 @@ readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["build123d==0.13.0", "numpy", "scipy"]
+dependencies = ["build123d>=0.13,<0.14", "numpy", "scipy"]
 
 [project.optional-dependencies]
 test = ["pytest", "pytest-xdist[psutil]", "pytest-timeout"]

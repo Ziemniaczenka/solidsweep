@@ -42,6 +42,15 @@ class SweepReport:
                 "That's hard to compute. Make it exact if you can, or allow a larger tolerance: then the engine does"
             )
 
+    def __str__(self) -> str:
+        method = "the cell method" if self.fallback_used else "faces and Booleans"
+        lines = [
+            f"{self.body_faces} body faces, cut into {self.pieces} pieces, {self.front} of them in front ({self.fused} needed a Boolean)",
+            f"built with {method}. Largest fit error {self.fit_error:.2g} mm" + (f", Boolean tolerance {self.fuzzy:.2g} mm" if self.fuzzy else ""),
+            "time: " + ", ".join(f"{stage} {seconds:.1f} s" for stage, seconds in self.timings.items()) + f" (total {sum(self.timings.values()):.1f} s)",
+        ]  # fmt: skip
+        return "\n".join(lines + [f"warning: {w}" for w in self.warnings])
+
     @contextmanager
     def timed(self, stage: str):
         start, self.stage = perf_counter(), stage
@@ -68,5 +77,7 @@ STAGES = {  # what the stages do, for messages
 
 @dataclass
 class SweepResult:
+    """What swept_volume() returns: the checked solid, and how it was made (print(result.report))."""
+
     solid: Solid
     report: SweepReport

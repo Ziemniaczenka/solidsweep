@@ -293,3 +293,15 @@ def test_clean_false_keeps_the_cuts():
 def test_clear_errors(call, error, message):
     with pytest.raises(error, match=message):
         call()
+
+
+def test_public_names_and_report():
+    """The package exports only what works, and a report prints as a short summary."""
+    import solidsweep
+
+    assert not {"SweepOrientation", "angles", "gizmo_axes", "keyframes"} & set(solidsweep.__all__)
+    assert all(hasattr(solidsweep, name) for name in solidsweep.__all__)
+    with pytest.raises(TypeError):
+        swept_volume(fx.box(), LinearMotion((10, 0, 0)), 1e-3)  # options by name only
+    text = str(swept_volume(fx.box(), LinearMotion((10, 0, 0))).report)
+    assert "body faces" in text and "time:" in text and "total" in text, text

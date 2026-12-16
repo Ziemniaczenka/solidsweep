@@ -13,6 +13,10 @@ from .laws import Law, RotationLaw
 class PathMotion(GizmoMotion):
     """A body riding along a path.
 
+    swept_volume() takes only the path so far: the body keeps its orientation. The other arguments describe a body
+    that turns on its way. They are complete here (the tests check them), but sweeping such a motion is planned and
+    raises NotImplementedError.
+
     Args:
         path: Edge or Wire in world coordinates
         orientation: FIXED keeps the body's orientation, FOLLOW turns it with the path
@@ -58,8 +62,9 @@ class PathMotion(GizmoMotion):
 class LinearMotion(PathMotion):
     """A body moving straight by `vector`. It starts where it is.
 
-    Takes the same orientation, rotation, twist, anchor and breaks as PathMotion. A vector has no position, so the
-    path starts at the anchor (without one: at the world origin). That is the point the rotations turn about.
+    Takes the same orientation, rotation, twist, anchor and breaks as PathMotion, and swept_volume() doesn't take
+    them yet either. A vector has no position, so the path starts at the anchor (without one: at the world origin).
+    That is the point the rotations turn about.
     """
 
     def __init__(

@@ -83,7 +83,7 @@ def _swept(body: Solid | Part, motion: Motion, tolerance: float, clean: bool, ma
     if not solids:
         raise ValueError("the body has no solid")
     with deadline.limited(time_limit):
-        swept = [swept_volume(s, motion, tolerance, clean=clean, max_gap=max_gap, time_limit=time_limit).solid for s in solids]
+        swept = [swept_volume(s, motion, tolerance=tolerance, clean=clean, max_gap=max_gap, time_limit=time_limit).solid for s in solids]
         if len(swept) == 1:
             return Part(swept)
         try:

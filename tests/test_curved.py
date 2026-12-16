@@ -14,7 +14,8 @@ from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 
 from test_straight import post_on_a_plate, tapered_and_filleted
 
-from solidsweep import LinearMotion, PathMotion, SweepError, SweepOrientation, solid_sweep, swept_volume
+from solidsweep import LinearMotion, PathMotion, SweepError, solid_sweep, swept_volume
+from solidsweep.motion import SweepOrientation
 from solidsweep.engine.assemble import self_intersections
 from solidsweep.engine.covers import PathPointTest
 from solidsweep.engine.curved import Boundary, _FoldsOnSpline

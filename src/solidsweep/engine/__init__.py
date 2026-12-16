@@ -24,29 +24,33 @@ from .straight import box_corners, sweep_straight
 def swept_volume(
     body: Solid,
     motion: Motion,
-    tolerance: float = 1e-4,
     *,
+    tolerance: float = 1e-4,
     clean: bool = True,
     max_gap: float | None = None,
     method: str | None = None,
     debug: str | Path | None = None,
     time_limit: float | None = 300.0,
 ) -> SweepResult:
-    """The volume `body` covers during `motion`.
+    """The volume `body` covers during `motion`, and a report of how it was made.
+
+        result = swept_volume(solid, LinearMotion((0, 20, 0)), debug="debug")
+        result.solid, result.report
 
     Every result is checked: valid, closed, doesn't cross itself, and right at random points. If no correct solid
-    is found, this raises SweepError.
+    is found, this raises SweepError. solid_sweep() and solid_revolve() call this for each solid of a part.
 
     Args:
         body: the moving solid, where the motion starts
-        motion: LinearMotion, PathMotion or RevolveMotion. A path has to lie in a plane, and the body may not turn on it
-        tolerance: mm
+        motion: LinearMotion, PathMotion or RevolveMotion. A path has to lie in a plane, and the body may not turn on
+            it: a motion with FOLLOW, twist or a rotation law raises NotImplementedError
+        tolerance: mm. The arguments after `motion` have to be given by name
         clean: join faces that were only cut on the way
         max_gap: mm. Where two faces touch at a very flat angle, OCCT sometimes ends their curve too early and leaves a gap.
             Corners and edges shorter than 0.2 mm may have gaps up to this, and the report warns then. Long edges never
             may: such a gap once hid a wrong solid. 0: no gaps at all, the result is rejected instead. None: 0.02 mm
-        method: "fuse" or "cells" uses only this way to build the result, for tests. By default one follows the other.
-            A full turn has only one way
+        method: for tests only. "fuse" or "cells" uses only this way to build the result. By default (None) one
+            follows the other. A full turn has only one way
         debug: folder for the intermediate shapes (or set the environment variable SOLIDSWEEP_DEBUG)
         time_limit: seconds for the whole sweep. Then it stops with a SweepError, which lists the solids rejected until then. None: no limit
     """

@@ -284,7 +284,7 @@ g(s)\,x = \Gamma(s) + M(s)\,A^{\mathsf T}(x - a), \qquad M(s) = B(s)\,R(0)^{-1}R
 Details that matter when you use or change it:
 
 - **The path frame** is rotation-minimising by default: it never spins about the tangent. It is computed with the double reflection method. Frenet frames, a fixed `up` direction and a `guide` curve are available too.
-- **Rotation laws** are functions of $s$ that return a rotation. `angles()`, `gizmo_axes()` and `keyframes()` build them. Only $R(0)^{-1}R(s)$ counts, so the body always starts where it is.
+- **Rotation laws** are functions of $s$ that return a rotation. `angles()`, `gizmo_axes()` and `keyframes()` in `solidsweep.motion` build them (not exported at the top: sweeping a body that turns is planned). Only $R(0)^{-1}R(s)$ counts, so the body always starts where it is.
 - **`twist`** turns about the direction of travel and comes before `rotation`.
 - **Corners.** Under `FOLLOW` the body turns about the corner point before it goes on. That takes time but no length, so $t$ and $s$ differ there. Everywhere else $t = s$.
 

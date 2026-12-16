@@ -3,6 +3,10 @@
 ## Unreleased
 
 - When a sweep runs into its `time_limit`, the `SweepError` also lists the solids it found and rejected until then, and why.
+- `solidsweep` exports only what works: `SweepOrientation`, `angles`, `gizmo_axes` and `keyframes` (rotation on a path, planned) are now only in `solidsweep.motion`.
+- `swept_volume()`: `tolerance` has to be given by name, like the other options and like in `solid_sweep()`.
+- `print(result.report)` shows a short summary: pieces, method, fit error, time per stage, warnings.
+- build123d `>=0.13,<0.14` instead of exactly 0.13.0.
 
 ## 0.1.0 (2026-12-08)
 
