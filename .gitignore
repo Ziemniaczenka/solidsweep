@@ -20,9 +20,5 @@ debug/
 Thumbs.db
 *.swp
 
-# Internal planning documents
-PLAN.md
-PLAN_CHANGES.md
-PLAN_M7.md
-PLAN_REVOLVE.md
-PLAN_RELEASE.md
+# Internal plans and notes
+notes/

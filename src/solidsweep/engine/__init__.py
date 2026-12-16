@@ -12,7 +12,7 @@ from ..geom.arrange import AreaError
 from ..geom.split import SplitError
 from ..geom.tracer import TraceError
 from ..motion import Motion, MotionKind
-from .assemble import _at
+from .assemble import point_text
 from .axis import pierce_points
 from .curved import sweep_along
 from .full_turn import sweep_full_turn
@@ -98,7 +98,7 @@ def _pierced(body: Solid, partial: Rotation | None) -> str:
         return ""
     more = f" (and {len(where) - 1} more)" if len(where) > 1 else ""
     return (
-        f"the axis passes through the body's surface at {_at(where[0])}{more}. Partial turns of such bodies aren't "
+        f"the axis passes through the body's surface at {point_text(where[0])}{more}. Partial turns of such bodies aren't "
         "supported yet. A full turn (revolution_arc=360) works.\n  "
     )
 

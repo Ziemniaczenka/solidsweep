@@ -10,11 +10,29 @@ from dataclasses import dataclass
 
 import numpy as np
 from OCP.Geom import (
-    Geom_Circle, Geom_ConicalSurface, Geom_Curve, Geom_CylindricalSurface, Geom_Line, Geom_Plane, Geom_Surface, Geom_SurfaceOfLinearExtrusion, Geom_SurfaceOfRevolution, Geom_ToroidalSurface,
-)  # fmt: skip
+    Geom_Circle,
+    Geom_ConicalSurface,
+    Geom_Curve,
+    Geom_CylindricalSurface,
+    Geom_Line,
+    Geom_Plane,
+    Geom_Surface,
+    Geom_SurfaceOfLinearExtrusion,
+    Geom_SurfaceOfRevolution,
+    Geom_ToroidalSurface,
+)
 from OCP.GeomAbs import (
-    GeomAbs_BezierSurface, GeomAbs_BSplineCurve, GeomAbs_BSplineSurface, GeomAbs_Circle, GeomAbs_Cone, GeomAbs_Line, GeomAbs_OffsetSurface,
-    GeomAbs_Sphere, GeomAbs_SurfaceOfExtrusion, GeomAbs_SurfaceOfRevolution, GeomAbs_Torus,
+    GeomAbs_BezierSurface,
+    GeomAbs_BSplineCurve,
+    GeomAbs_BSplineSurface,
+    GeomAbs_Circle,
+    GeomAbs_Cone,
+    GeomAbs_Line,
+    GeomAbs_OffsetSurface,
+    GeomAbs_Sphere,
+    GeomAbs_SurfaceOfExtrusion,
+    GeomAbs_SurfaceOfRevolution,
+    GeomAbs_Torus,
 )
 from OCP.GeomAdaptor import GeomAdaptor_Curve
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Vec
@@ -22,8 +40,8 @@ from scipy.interpolate import BSpline
 from scipy.optimize import brentq
 
 from ..geom.fit import Fitted, fit_by_length, interpolate_with_joints, sign_changes, surface_from_poles, to_curve
-from ..geom.tracer import _circle_through
-from ..geom.weld import _along
+from ..geom.tracer import circle_through
+from ..geom.weld import interpolate_along
 from .facing import MovingFace
 from .result import SweepError
 from .route import Slab
@@ -114,7 +132,7 @@ def curve_of(points: np.ndarray, spline: BSpline) -> tuple[Geom_Curve, Callable[
         away = points - points[0]
         if np.linalg.norm(away - (away @ along)[:, None] * along, axis=1).max() < 1e-9 * max(size, 1):
             return Geom_Line(_pnt(points[0]), _dir(along)), lambda s: s
-    circle = _circle_through(points) if len(points) > 4 else None
+    circle = circle_through(points) if len(points) > 4 else None
     if circle is not None and circle[4] < 1e-8 * max(circle[3], 1):
         center, x, z, radius, _ = circle
         angle = np.unwrap(np.arctan2((points - center) @ np.cross(z, x), (points - center) @ x))
@@ -161,7 +179,8 @@ def strip(curve: Geom_Curve, first: float, last: float, slab: Slab) -> tuple[Geo
             axis = _xyz(circle.Axis().Direction())
             if np.linalg.norm(np.cross(along, axis)) < 1e-10:
                 up = float(np.sign(along @ axis))
-                return Geom_CylindricalSurface(gp_Ax3(circle.Position()), circle.Radius()), lambda c: np.stack([c[:, 0], up * (c[:, 1] - slab.first)], axis=1)
+                to_uv = lambda c: np.stack([c[:, 0], up * (c[:, 1] - slab.first)], axis=1)
+                return Geom_CylindricalSurface(gp_Ax3(circle.Position()), circle.Radius()), to_uv
         return Geom_SurfaceOfLinearExtrusion(base, _dir(along)), lambda c: np.stack([c[:, 0], c[:, 1] - slab.first], axis=1)
 
     def value(a, b):
@@ -231,7 +250,7 @@ class Ruled:
         self._scale = np.maximum(np.ptp(self._uw, axis=0), 1e-12)
 
     def coords(self, uv: np.ndarray, w: np.ndarray) -> np.ndarray:
-        s = _along(self._uw / self._scale, self._table[:, None], np.stack([uv[:, 0], w], axis=1) / self._scale)[:, 0]
+        s = interpolate_along(self._uw / self._scale, self._table[:, None], np.stack([uv[:, 0], w], axis=1) / self._scale)[:, 0]
         return np.stack([s, uv[:, 1] if self._cone else (self.face.geometry.evaluate(uv)[0] + self.slab.shift(w)) @ self.face.axis], axis=1)
 
     def fold_lines(self) -> list[tuple[int, float]]:
@@ -312,7 +331,7 @@ class Round:
         On an arc, that is where the profile meets the axis of the arc. So in space the line is only a point.
         """
         piece = self.slab.piece
-        if piece.kind != "circle" or piece.spin * self.side < 0 and not self._sphere:
+        if piece.kind != "circle" or (piece.spin * self.side < 0 and not self._sphere):
             return []
         if self._sphere:
             if self._radius <= piece.radius:
@@ -421,7 +440,9 @@ def _without_folds(face: MovingFace, slab: Slab, flip: Flip) -> list[Flip]:
     folds = sign_changes(lambda u: bends_less(face, np.stack([u, np.full(len(u), v)], axis=1), flip.when(u), slab), flip.a, flip.b, noise=NOISE)
     marks = [flip.a, *folds, flip.b]
     last = len(marks) - 2
-    return [Flip(a, b, flip.when, flip.kinks[(flip.kinks > a) & (flip.kinks < b)], (k > 0, k < last)) for k, (a, b) in enumerate(zip(marks, marks[1:]))]
+    return [
+        Flip(a, b, flip.when, flip.kinks[(flip.kinks > a) & (flip.kinks < b)], (k > 0, k < last)) for k, (a, b) in enumerate(zip(marks, marks[1:]))
+    ]
 
 
 def envelopes(face: MovingFace, slab: Slab, psi: Callable) -> list:

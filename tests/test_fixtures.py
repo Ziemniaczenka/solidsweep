@@ -2,10 +2,11 @@
 
 import math
 
-import fixtures as fx
 import numpy as np
 import pytest
 from build123d import GeomType
+
+import fixtures as fx
 
 
 @pytest.mark.parametrize("name", fx.BODIES)

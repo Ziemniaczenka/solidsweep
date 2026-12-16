@@ -109,7 +109,9 @@ def nurbs_blob():
 
     def section(z, a, b, wobble, turn):
         angles = [2 * math.pi * k / 8 for k in range(8)]
-        points = [(a * (1 + wobble * math.cos(3 * w)) * math.cos(w + turn), b * (1 + wobble * math.cos(3 * w)) * math.sin(w + turn), z) for w in angles]
+        points = [
+            (a * (1 + wobble * math.cos(3 * w)) * math.cos(w + turn), b * (1 + wobble * math.cos(3 * w)) * math.sin(w + turn), z) for w in angles
+        ]
         return Face(Wire([Spline(*points, periodic=True)]))
 
     return loft([section(0, 6, 4, 0.08, 0), section(7, 8, 6, 0.12, 0.3), section(14, 5, 5, 0.05, 0.6)]).solid()
@@ -148,7 +150,22 @@ def crowned_block():
 
 BODIES = {
     f.__name__: f
-    for f in (box, cylinder, sphere, cone, torus, filleted_box, l_shape, tombstone, plate_with_holes, cavity_box, nurbs_blob, circle_to_square, step_round_trip, crowned_block)
+    for f in (
+        box,
+        cylinder,
+        sphere,
+        cone,
+        torus,
+        filleted_box,
+        l_shape,
+        tombstone,
+        plate_with_holes,
+        cavity_box,
+        nurbs_blob,
+        circle_to_square,
+        step_round_trip,
+        crowned_block,
+    )
 }
 
 

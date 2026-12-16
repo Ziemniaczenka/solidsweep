@@ -128,7 +128,12 @@ class Route:
         avoid = np.array([*across(special.normals), *along(special.rulings)])
         self.slabs: list[Slab] = []
         self._tiny, self._flat, self.finely = TINY / size, tolerance / 10, finely
-        pieces, self.moved = exact_pieces(track.pieces, plane, np.array([*avoid, *along(special.all), *across(special.all)]), max(float(np.sqrt(tolerance**2 - off(self.normal) ** 2)) - self._flat, 0.0))
+        pieces, self.moved = exact_pieces(
+            track.pieces,
+            plane,
+            np.array([*avoid, *along(special.all), *across(special.all)]),
+            max(float(np.sqrt(tolerance**2 - off(self.normal) ** 2)) - self._flat, 0.0),
+        )
         for piece in pieces:
             self._add(piece, avoid)
         for a, b in zip(self.slabs, self.slabs[1:]):  # small steps of the angle at a joint without a corner

@@ -17,7 +17,6 @@ TESTS = Path(__file__).resolve().parents[1] / "tests"
 sys.path.insert(0, str(TESTS))
 import fixtures  # the test bodies
 
-
 # %% Gallery: gray = the body, orange = what it covers. Rows = moves, columns = the test bodies
 MOVES = [(10, 0, 0), (0, 0, 10), (10, 10, 0), (1, 2, -5)]
 

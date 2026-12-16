@@ -2,11 +2,11 @@
 
 import math
 
-import fixtures as fx
 import numpy as np
 import pytest
 from build123d import *
 
+import fixtures as fx
 from solidsweep.motion import (
     LinearMotion,
     Motion,

@@ -19,12 +19,12 @@ from functools import cached_property
 
 import numpy as np
 from build123d import Solid
+from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier
-from OCP.Bnd import Bnd_Box
-from OCP.BRepBndLib import BRepBndLib
 from OCP.gp import gp_Pnt
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_OUT, TopAbs_SOLID, TopAbs_VERTEX
@@ -38,7 +38,7 @@ from ..geom.sampling import FaceGeometry, interior_points
 from ..geom.snap import almost_parallel, snap
 from ..geom.split import SplitBody, SplitError, split_faces
 from ..geom.topo import ShapeMap, compound, explore, unique
-from ..geom.tracer import TraceError, TracedCurve, cut_at_folds, trace
+from ..geom.tracer import TracedCurve, TraceError, cut_at_folds, trace
 from ..oracle.field import BodyField
 from .assemble import PointCheck, cancel_pairs, first_correct, self_intersections, solid_from_faces, unchanged, unify
 from .axis import cut_at_axis
@@ -147,7 +147,7 @@ class _Pieces:
     @staticmethod
     def of(faces: list[TopoDS_Face], move: np.ndarray | Move, tolerance: float) -> "_Pieces":
         move = move if isinstance(move, (Translation, Rotation)) else Translation(move)
-        return _Pieces(faces, [_facing(f, move, tolerance) for f in faces], move)
+        return _Pieces(faces, [face_side(f, move, tolerance) for f in faces], move)
 
     @property
     def front(self) -> list[TopoDS_Face]:
@@ -241,7 +241,9 @@ def _glue_everything(pieces: _Pieces, report: SweepReport) -> Iterator[TopoDS_Sh
         yield glued
 
 
-def _cells(split: SplitBody, pieces: _Pieces, points: PointCheck, fuzzy: float, tolerance: float, report: SweepReport, dump: Dump) -> Iterator[TopoDS_Shape]:
+def _cells(
+    split: SplitBody, pieces: _Pieces, points: PointCheck, fuzzy: float, tolerance: float, report: SweepReport, dump: Dump
+) -> Iterator[TopoDS_Shape]:
     """The cell method, first with walls that OCCT can intersect better."""
     move = pieces.move
     along = move.direction if isinstance(move, Translation) else move.velocity
@@ -257,7 +259,7 @@ def _cells(split: SplitBody, pieces: _Pieces, points: PointCheck, fuzzy: float, 
     yield from cell_method(versions, points, fuzzy, report)
 
 
-def _facing(face: TopoDS_Face, move: Move, tolerance: float) -> int:
+def face_side(face: TopoDS_Face, move: Move, tolerance: float) -> int:
     """1 front, -1 back, 0 sliding (or so nearly that the move doesn't leave the surface by more than the tolerance)."""
     geometry = FaceGeometry(face)
     uv = interior_points(geometry)
@@ -312,7 +314,7 @@ class Contacts:
 
     def _from_faces(self) -> None:
         for i, side in enumerate(self.sides):
-            if not side or side > 0 and self.blocked[i]:
+            if not side or (side > 0 and self.blocked[i]):
                 continue
             geometry = FaceGeometry(self.pieces.shapes[i])
             points, normals = geometry.evaluate(interior_points(geometry)[:24])

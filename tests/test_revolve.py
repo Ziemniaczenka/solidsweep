@@ -3,11 +3,10 @@
 import math
 import re
 
-import fixtures as fx
-import numpy as np
 import pytest
 from build123d import *
 
+import fixtures as fx
 from solidsweep import solid_revolve
 from solidsweep.engine import SweepError, swept_volume
 from solidsweep.motion import RevolveMotion

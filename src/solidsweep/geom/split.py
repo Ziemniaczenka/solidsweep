@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
+import OCP.collections as oc
 from OCP.BOPAlgo import BOPAlgo_BuilderFace
 from OCP.BOPTools import BOPTools_AlgoTools
 from OCP.BRep import BRep_Builder, BRep_Tool
@@ -12,7 +13,6 @@ from OCP.gp import gp_Pnt
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_REVERSED
 from OCP.TopExp import TopExp
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Vertex
-import OCP.collections as oc
 
 from .measure import area, rough_area
 from .sampling import FaceGeometry
@@ -58,7 +58,9 @@ def split_body(shape: TopoDS_Shape, function: Field, tolerance: float = 1e-7, ne
     return split_faces(faces, [trace(FaceGeometry(f), function, tolerance, negligible) for f in faces])
 
 
-def split_faces(faces: list[TopoDS_Face], curves: list[list[TracedCurve]], nodes_on_edges: Iterable[CurveEnd] = (), accuracy: float = 1e-6, snap: float = SNAP) -> SplitBody:
+def split_faces(
+    faces: list[TopoDS_Face], curves: list[list[TracedCurve]], nodes_on_edges: Iterable[CurveEnd] = (), accuracy: float = 1e-6, snap: float = SNAP
+) -> SplitBody:
     """Cut faces along the curves traced on them.
 
     nodes_on_edges: more places where edges get a vertex
@@ -177,7 +179,7 @@ def _rebuild(face: TopoDS_Face, border: list[TopoDS_Edge], inner: list[TopoDS_Ed
     before, after = measure(face), sum(map(measure, pieces))
     off = abs(after - before)
     # areas can be a bit off, so look at the edges before giving up
-    if not pieces or off > accuracy * before + 1e-7 and (off > trusted * before or not _complete(pieces, border, inner)):
+    if not pieces or (off > accuracy * before + 1e-7 and (off > trusted * before or not _complete(pieces, border, inner))):
         raise SplitError(f"a face fell apart while cutting it (area {before:.6g} -> {after:.6g})")
     return pieces
 

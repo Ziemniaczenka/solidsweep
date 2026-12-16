@@ -10,7 +10,13 @@ from build123d import Solid
 
 # what OCCT raises. In C++ they all are a Standard_Failure, but not in Python
 OCCT_ERRORS = tuple(
-    {c for name, module in list(sys.modules.items()) if name.startswith("OCP") for c in vars(module).values() if isinstance(c, type) and issubclass(c, Exception)}
+    {
+        c
+        for name, module in list(sys.modules.items())
+        if name.startswith("OCP")
+        for c in vars(module).values()
+        if isinstance(c, type) and issubclass(c, Exception)
+    }
 )
 
 
@@ -44,10 +50,11 @@ class SweepReport:
 
     def __str__(self) -> str:
         method = "the cell method" if self.fallback_used else "faces and Booleans"
+        times = ", ".join(f"{stage} {seconds:.1f} s" for stage, seconds in self.timings.items())
         lines = [
             f"{self.body_faces} body faces, cut into {self.pieces} pieces, {self.front} of them in front ({self.fused} needed a Boolean)",
             f"built with {method}. Largest fit error {self.fit_error:.2g} mm" + (f", Boolean tolerance {self.fuzzy:.2g} mm" if self.fuzzy else ""),
-            "time: " + ", ".join(f"{stage} {seconds:.1f} s" for stage, seconds in self.timings.items()) + f" (total {sum(self.timings.values()):.1f} s)",
+            f"time: {times} (total {sum(self.timings.values()):.1f} s)",
         ]  # fmt: skip
         return "\n".join(lines + [f"warning: {w}" for w in self.warnings])
 

@@ -108,7 +108,11 @@ def _cross_section(curve, across, a: float, b: float, tolerance: float):
         flat = _points(curve, s) @ across.T @ across
         profile = interpolate(along, flat)
         # compare at the middles between the samples
-        half_way = half / 2 * (_speed(curve, across, ((s[:-1] + half / 2)[:, None] + half[:, None] / 2 * _GAUSS_X).ravel())[0].reshape(len(mid), -1) @ _GAUSS_W)
+        half_way = (
+            half
+            / 2
+            * (_speed(curve, across, ((s[:-1] + half / 2)[:, None] + half[:, None] / 2 * _GAUSS_X).ravel())[0].reshape(len(mid), -1) @ _GAUSS_W)
+        )
         errors = np.linalg.norm(profile(along[:-1] + half_way) - _points(curve, mid) @ across.T @ across, axis=1)
         if errors.max() <= tolerance or len(s) > 600:
             return s, along, profile, float(errors.max())

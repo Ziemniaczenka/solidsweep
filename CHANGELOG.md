@@ -7,6 +7,7 @@
 - `swept_volume()`: `tolerance` has to be given by name, like the other options and like in `solid_sweep()`.
 - `print(result.report)` shows a short summary: pieces, method, fit error, time per stage, warnings.
 - build123d `>=0.13,<0.14` instead of exactly 0.13.0.
+- The code passes ruff (settings in `pyproject.toml`); package links and keywords in `pyproject.toml`.
 
 ## 0.1.0 (2026-12-08)
 

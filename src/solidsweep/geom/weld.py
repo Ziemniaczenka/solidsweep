@@ -222,7 +222,7 @@ class Weld:
         points, coords = (use.points, use.coords) if use.forward else (use.points[::-1], use.coords[::-1])
 
         def near(t: np.ndarray) -> np.ndarray:
-            return to_uv(_along(points, coords, _values(e.geom, t)))
+            return to_uv(interpolate_along(points, coords, _values(e.geom, t)))
 
         curve, gap = sheet.curve(e.geom, e.first, e.last, near if to_uv else lambda t: np.zeros((len(t), 2)))
         self.largest_gap = max(self.largest_gap, gap)
@@ -264,7 +264,11 @@ class Weld:
                     used[number] += 1
                     e = self.edges[number]
                     if on_surface is not None:
-                        exact = same and abs(e.first - a) + abs(e.last - b) < 1e-9 and np.linalg.norm(_values(geom, e.t[::11]) - e.points[::11], axis=1).max() < 1e-7
+                        exact = (
+                            same
+                            and abs(e.first - a) + abs(e.last - b) < 1e-9
+                            and np.linalg.norm(_values(geom, e.t[::11]) - e.points[::11], axis=1).max() < 1e-7
+                        )
                         if exact:
                             curve, gap = on_surface, 0.0
                         else:  # another edge is at the same place
@@ -272,7 +276,7 @@ class Weld:
                             t = a + _SHARES * (b - a)
                             uv = np.array([(p.X(), p.Y()) for p in map(on_surface.Value, t.tolist())])
                             points = _values(geom, t)
-                            curve, gap = sheet.curve(e.geom, e.first, e.last, lambda x: _along(points, uv, _values(e.geom, x)))
+                            curve, gap = sheet.curve(e.geom, e.first, e.last, lambda x: interpolate_along(points, uv, _values(e.geom, x)))
                         if curve is not None:
                             self.builder.UpdateEdge(e.shape, curve, surface, nowhere, max(2 * gap, 1e-7))
                     way = TopAbs_FORWARD if (edge.Orientation() == TopAbs_FORWARD) == same else TopAbs_REVERSED
@@ -298,7 +302,7 @@ def _values(geom: Geom_Curve, t: np.ndarray) -> np.ndarray:
     return np.array([(p.X(), p.Y(), p.Z()) for p in map(geom.Value, np.asarray(t, float).tolist())]).reshape(-1, 3)
 
 
-def _along(points: np.ndarray, coords: np.ndarray, at: np.ndarray) -> np.ndarray:
+def interpolate_along(points: np.ndarray, coords: np.ndarray, at: np.ndarray) -> np.ndarray:
     """The coordinates that belong to points on a polyline, which are close to `at`."""
     a, d = points[:-1], np.diff(points, axis=0)
     t = np.clip(((at[:, None] - a) * d).sum(axis=-1) / np.maximum((d * d).sum(axis=1), 1e-300), 0, 1)

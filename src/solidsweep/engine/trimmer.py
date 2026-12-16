@@ -15,8 +15,6 @@ place and not in another. Trying on is of no use then. Where they touch at a cor
 from collections.abc import Iterator
 from time import perf_counter
 
-from .. import deadline
-
 import numpy as np
 import OCP.collections as oc
 from OCP.BOPAlgo import BOPAlgo_BuilderFace
@@ -28,6 +26,7 @@ from OCP.gp import gp_Pnt
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_IN
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Solid
 
+from .. import deadline
 from ..geom.measure import rough_area
 from ..geom.sampling import FaceGeometry, interior_points, points_in_sliver
 from ..geom.topo import ShapeMap, explore
@@ -146,7 +145,9 @@ class _Search:
                 place = missed_cut(faces, self._points.covered, fuzzy)
             if place is not None:
                 where = ", ".join(f"{x:.2f}" for x in place)
-                self._problems.append(f"cell method: near ({where}) two faces cross, but OCCT doesn't find the curve. Mostly that's because they touch there")
+                self._problems.append(
+                    f"cell method: near ({where}) two faces cross, but OCCT doesn't find the curve. Mostly that's because they touch there"
+                )
                 self._uncut.append(ShapeMap(faces))
         return True
 

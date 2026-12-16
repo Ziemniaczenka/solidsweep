@@ -84,7 +84,7 @@ class SweptOracle:
         y = np.asarray(y, float)
         if not len(y):
             return np.zeros(0)
-        near, speed = self.field.near, self._speed(y)
+        speed = self._speed(y)
         resolution = np.maximum(self.field.diagonal / 150, speed / 400)
         best = np.full(len(y), np.inf)  # upper bound of the answer
         steps = 16
@@ -107,7 +107,11 @@ class SweptOracle:
         # a dip can be narrower than the steps so far: a point that passes an edge while it runs close to a face
         straight = self.motion.kind == MotionKind.STRAIGHT
         for i in np.flatnonzero((best > (1e-6 if straight else 1e-4)) & (best < 4 * resolution)) if closer else ():
-            best[i] = min(best[i], self.field.line_distance(*self.trajectory(y[[i, i]], np.array([0.0, 1.0])))) if straight else self._look_closer(y[i], best[i], speed[i])
+            best[i] = (
+                min(best[i], self.field.line_distance(*self.trajectory(y[[i, i]], np.array([0.0, 1.0]))))
+                if straight
+                else self._look_closer(y[i], best[i], speed[i])
+            )
         return best
 
     def _look_closer(self, y: np.ndarray, best: float, speed: float) -> float:

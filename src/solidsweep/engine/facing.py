@@ -14,7 +14,15 @@ from dataclasses import dataclass, field
 import numpy as np
 from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d
-from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_SurfaceOfExtrusion, GeomAbs_SurfaceOfRevolution, GeomAbs_Torus
+from OCP.GeomAbs import (
+    GeomAbs_Cone,
+    GeomAbs_Cylinder,
+    GeomAbs_Plane,
+    GeomAbs_Sphere,
+    GeomAbs_SurfaceOfExtrusion,
+    GeomAbs_SurfaceOfRevolution,
+    GeomAbs_Torus,
+)
 from OCP.gp import gp_Pnt, gp_Vec
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD, TopAbs_IN
 from OCP.TopExp import TopExp
@@ -38,7 +46,9 @@ class Special:
         normals = _normals(faces)
         self.normals = np.array(normals).reshape(-1, 3)  # see there
         self.rulings = unique_directions(  # a path in a plane with one of these, parallel to it: the whole round face changes sides at once
-            _xyz(g.surface.Direction()) if g.type == GeomAbs_SurfaceOfExtrusion else g.axes()[2] for g in faces if g.type in (GeomAbs_Cylinder, GeomAbs_SurfaceOfExtrusion)
+            _xyz(g.surface.Direction()) if g.type == GeomAbs_SurfaceOfExtrusion else g.axes()[2]
+            for g in faces
+            if g.type in (GeomAbs_Cylinder, GeomAbs_SurfaceOfExtrusion)
         )
         self.all = unique_directions([*normals, *_axes(faces)])
 
@@ -150,11 +160,10 @@ class MovingFace:
             result[i] = -normals[i] @ (_xyz(duu) * x * x + 2 * _xyz(duv) * x * y + _xyz(dvv) * y * y)
         return result
 
-
     def _elementary_curvature(self, uv: np.ndarray, points: np.ndarray, normals: np.ndarray, along: np.ndarray) -> np.ndarray:
         """From the two principal curvatures: around the axis, and along the profile."""
         g = self.geometry
-        (origin, x, y, z), radii = g._analytic
+        (origin, x, y, _z), radii = g._analytic
         if g.type == GeomAbs_Plane:
             return np.zeros(len(uv))
         out, around = (np.cos(uv[:, :1]) * a + np.sin(uv[:, :1]) * b for a, b in ((x, y), (y, -x)))

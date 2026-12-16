@@ -81,7 +81,7 @@ def volume(shapes: list[TopoDS_Shape]) -> str:
 
 
 def main() -> None:
-    nowhere = open(os.devnull, "w")
+    nowhere = open(os.devnull, "w")  # noqa: SIM115 (open for the life of the process: faulthandler writes to it)
     for line in sys.stdin:
         name, source, target, fuzzy, limit = line.rstrip("\n").split("\t")
         faulthandler.dump_traceback_later(float(limit), exit=True, file=nowhere)  # works even while OCCT blocks Python

@@ -2,6 +2,7 @@
 their own."""
 
 import atexit
+import contextlib
 import shutil
 import subprocess
 import sys
@@ -83,10 +84,8 @@ class _Worker:
             self._process.kill()
             self._process.wait()
             for pipe in (self._process.stdin, self._process.stdout):
-                try:
+                with contextlib.suppress(OSError):  # unsent text to a process that is gone
                     pipe.close()
-                except OSError:  # unsent text to a process that is gone
-                    pass
             self._process = None
         if self._folder is not None:
             shutil.rmtree(self._folder, ignore_errors=True)

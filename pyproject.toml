@@ -4,20 +4,54 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "solidsweep"
-version = "0.1.0"
-description = "Solid sweep for build123d: the volume a solid covers while it moves"
+version = "0.2.0"
+description = "Solid sweep for build123d: the volume a solid covers while it moves or turns, as one exact solid"
+keywords = ["build123d", "CAD", "swept volume", "solid sweep", "clearance", "OpenCASCADE", "B-rep", "parametric"]
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["build123d>=0.13,<0.14", "numpy", "scipy"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Manufacturing",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.urls]
+Homepage = "https://github.com/Ziemniaczenka/solidsweep"
+Issues = "https://github.com/Ziemniaczenka/solidsweep/issues"
+Changelog = "https://github.com/Ziemniaczenka/solidsweep/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 test = ["pytest", "pytest-xdist[psutil]", "pytest-timeout"]
 examples = ["ocp_vscode", "ipykernel"]
+tools = ["pillow", "ruff"]  # the README's pictures (tools/figures.py), and the linter
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+line-length = 150
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP", "SIM", "RUF"]
+ignore = [
+    "B023",    # closures over a loop variable: here they are always called within their iteration (checked Dec 16, 2026)
+    "B905",    # zip() without strict=
+    "E731",    # a lambda assigned to a name
+    "RUF005",  # [*a, b] instead of a + [b]
+    "RUF007",  # itertools.pairwise instead of zip(a, a[1:])
+]
+allowed-confusables = ["×"]
+
+[tool.ruff.lint.per-file-ignores]
+"{tests,examples}/*" = ["F403", "F405"]  # from build123d import *, as build123d's own examples do
+"examples/*" = ["E402"]  # the test bodies are imported after sys.path names the tests folder
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

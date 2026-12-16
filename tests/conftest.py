@@ -10,9 +10,10 @@ that fails there should fail for the same reason as alone, not because it ran sl
 import faulthandler
 import os
 
+import pytest
+
 import awake
 import fixtures
-import pytest
 from solidsweep import deadline
 from solidsweep.engine import assemble, boolean, trimmer
 

@@ -3,8 +3,8 @@
 import math
 from time import perf_counter, sleep
 
-import fixtures as fx
 import numpy as np
+import OCP.collections as oc
 import pytest
 from build123d import *
 from OCP.BRep import BRep_Builder, BRep_Tool
@@ -15,17 +15,17 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.GCPnts import GCPnts_AbscissaPoint
 from OCP.Geom import Geom_BezierSurface
 from OCP.gp import gp_Pnt, gp_Vec
-import OCP.collections as oc
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS
 
+import fixtures as fx
 from solidsweep import LinearMotion, PathMotion, SweepError, deadline, swept_volume
-from solidsweep.engine.assemble import GAP, PointCheck, problem_with, self_intersections
-from solidsweep.engine.straight import StraightPointTest, _Pieces
 from solidsweep.engine import boolean, trimmer
+from solidsweep.engine.assemble import GAP, PointCheck, problem_with, self_intersections
 from solidsweep.engine.boolean import BooleanFailed
 from solidsweep.engine.contacts import cut_where_faces_touch
 from solidsweep.engine.result import SweepReport
+from solidsweep.engine.straight import StraightPointTest, _Pieces
 from solidsweep.engine.trimmer import CellError, cell_method, covered_boundary, covered_volume, missed_cut
 from solidsweep.engine.walls import improve_wall
 from solidsweep.geom.measure import area, volume
@@ -87,7 +87,8 @@ QUICK = [CASES[2], CASES[5], ("sphere", (7, 5, 3)), ("tombstone", (10, 0, 0)), (
 
 
 @pytest.mark.parametrize(
-    "name, vector", [pytest.param(n, v, id=f"{n} {tuple(round(x, 2) for x in v)}", marks=[] if (n, v) in QUICK else pytest.mark.slow) for n, v in CASES]
+    "name, vector",
+    [pytest.param(n, v, id=f"{n} {tuple(round(x, 2) for x in v)}", marks=[] if (n, v) in QUICK else pytest.mark.slow) for n, v in CASES],
 )
 def test_cells_agree_with_the_fuse(name, vector):
     body, motion = fx.BODIES[name](), LinearMotion(vector)
@@ -145,7 +146,7 @@ def test_walls_with_better_surfaces_are_the_same_walls():
     for edge in ShapeMap(e for f in front for e in explore(f, TopAbs_EDGE)).shapes:
         (wall,) = prism.Generated(edge)
         wall = TopoDS.Face(wall)
-        points, normals = FaceGeometry(wall).evaluate(FaceGeometry(wall).to_uv(np.array([[0.3, 0.5], [0.8, 0.5]])))
+        _, normals = FaceGeometry(wall).evaluate(FaceGeometry(wall).to_uv(np.array([[0.3, 0.5], [0.8, 0.5]])))
         before = area(wall)
         if improve_wall(wall, TopoDS.Edge(edge), vector):
             improved += 1
@@ -361,6 +362,5 @@ def test_a_time_limit_inside_another_ends_with_the_earlier_one():
         assert deadline.left(5) == 5
     with deadline.limited(None):
         deadline.check()
-    with pytest.raises(ValueError):
-        with deadline.limited(0):
-            pass
+    with pytest.raises(ValueError), deadline.limited(0):
+        pass

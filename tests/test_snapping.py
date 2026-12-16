@@ -3,20 +3,19 @@
 import math
 import re
 
-import fixtures as fx
 import numpy as np
 import pytest
 from build123d import *
 
-from test_curved import sizes
-from test_straight import tapered_and_filleted
-
+import fixtures as fx
 from solidsweep import LinearMotion, PathMotion, SweepError, swept_volume
 from solidsweep.engine import boolean
 from solidsweep.engine.assemble import GAP
 from solidsweep.engine.route import Route
 from solidsweep.geom.measure import volume
 from solidsweep.geom.snap import almost_parallel, snap
+from test_curved import sizes
+from test_straight import tapered_and_filleted
 
 slow = pytest.mark.slow
 TOLERANCE = fx.TOLERANCE
@@ -58,7 +57,14 @@ def lying_cylinder():
     return (Rot(0, 90, 0) * Cylinder(5, 20)).solid()
 
 
-MAKERS = {"cylinder": fx.cylinder, "lying cylinder": lying_cylinder, "filleted box": fx.filleted_box, "tapered": tapered_and_filleted, "plate": fx.plate_with_holes, "cone": fx.cone}
+MAKERS = {
+    "cylinder": fx.cylinder,
+    "lying cylinder": lying_cylinder,
+    "filleted box": fx.filleted_box,
+    "tapered": tapered_and_filleted,
+    "plate": fx.plate_with_holes,
+    "cone": fx.cone,
+}
 
 
 @pytest.mark.parametrize(
@@ -67,7 +73,12 @@ MAKERS = {"cylinder": fx.cylinder, "lying cylinder": lying_cylinder, "filleted b
         ("cylinder", (1e-12, 0, 0)),
         ("cylinder", (5e-5, 0, 0)),
         ("lying cylinder", (1e-12, 0, 1e-12)),
-        *(pytest.param(n, d, marks=slow) for n in MAKERS for d in ((1e-12, 0, 0), (0, 0, 1e-10), (1e-8, 0, 1e-8), (5e-5, 0, 5e-5)) if (n, d) != ("cylinder", (1e-12, 0, 0))),
+        *(
+            pytest.param(n, d, marks=slow)
+            for n in MAKERS
+            for d in ((1e-12, 0, 0), (0, 0, 1e-10), (1e-8, 0, 1e-8), (5e-5, 0, 5e-5))
+            if (n, d) != ("cylinder", (1e-12, 0, 0))
+        ),
     ],
 )
 def test_straight_move_with_noise(name, noise):
@@ -85,14 +96,27 @@ def line_and_arc():
 
 def slot():
     """Closed: two lines and two half circles."""
-    return Wire([Line((0, 0), (30, 0)).edge(), CenterArc((30, 12, 0), 12, -90, 180).edge(), Line((30, 24), (0, 24)).edge(), CenterArc((0, 12, 0), 12, 90, 180).edge()])
+    return Wire(
+        [
+            Line((0, 0), (30, 0)).edge(),
+            CenterArc((30, 12, 0), 12, -90, 180).edge(),
+            Line((30, 24), (0, 24)).edge(),
+            CenterArc((0, 12, 0), 12, 90, 180).edge(),
+        ]
+    )
 
 
 def spline():
     return Spline((0, 0), (20, 5), (35, 25), tangents=[(1, 0), (0, 1)])
 
 
-PATHS = {"arc": fx.quarter_arc, "line and arc": line_and_arc, "corners": lambda: Polyline((0, 0), (30, 0), (30, 30), (10, 40)), "slot": slot, "spline": spline}
+PATHS = {
+    "arc": fx.quarter_arc,
+    "line and arc": line_and_arc,
+    "corners": lambda: Polyline((0, 0), (30, 0), (30, 30), (10, 40)),
+    "slot": slot,
+    "spline": spline,
+}
 TURNS = {"in its plane": (0, 0, 1), "out of its plane": (0.8, 0.6, 0)}
 
 
@@ -190,5 +214,5 @@ def test_a_move_beyond_the_tolerance_gets_a_warning():
 
 
 def test_errors_say_it_too():
-    with pytest.raises(SweepError, match="(?s)silhouette.*degrees off being exactly along or across"):
+    with pytest.raises(SweepError, match=r"(?s)silhouette.*degrees off being exactly along or across"):
         swept_volume(fx.torus(), LinearMotion((0, 5, 1e-3)))

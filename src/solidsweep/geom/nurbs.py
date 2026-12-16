@@ -3,12 +3,20 @@
 from copy import copy
 
 import numpy as np
-from OCP.BRepAdaptor import BRepAdaptor_Curve
-from OCP.GeomAbs import GeomAbs_BezierCurve, GeomAbs_BSplineCurve, GeomAbs_C2, GeomAbs_Circle, GeomAbs_Ellipse
-from OCP.GeomAbs import GeomAbs_Hyperbola, GeomAbs_Line, GeomAbs_Parabola
-from OCP.Geom import Geom_BSplineCurve, Geom_TrimmedCurve
-from OCP.GeomConvert import GeomConvert, GeomConvert_ApproxCurve
 from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.Geom import Geom_BSplineCurve, Geom_TrimmedCurve
+from OCP.GeomAbs import (
+    GeomAbs_BezierCurve,
+    GeomAbs_BSplineCurve,
+    GeomAbs_C2,
+    GeomAbs_Circle,
+    GeomAbs_Ellipse,
+    GeomAbs_Hyperbola,
+    GeomAbs_Line,
+    GeomAbs_Parabola,
+)
+from OCP.GeomConvert import GeomConvert, GeomConvert_ApproxCurve
 from OCP.gp import gp_Pnt
 from scipy.interpolate import BSpline
 

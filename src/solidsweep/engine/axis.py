@@ -51,7 +51,12 @@ def _crossings(value, first: float, last: float, rotation: Rotation) -> list[flo
         return []
     found = []
     for i in np.flatnonzero((r[1:-1] <= r[:-2]) & (r[1:-1] <= r[2:])) + 1:
-        best = minimize_scalar(lambda x: rotation.radius(value(x))[0], bounds=(t[i - 1], t[i + 1]), method="bounded", options={"xatol": 1e-14 * max(1.0, abs(last - first))})
+        best = minimize_scalar(
+            lambda x: rotation.radius(value(x))[0],
+            bounds=(t[i - 1], t[i + 1]),
+            method="bounded",
+            options={"xatol": 1e-14 * max(1.0, abs(last - first))},
+        )
         if best.fun < THROUGH and min(best.x - first, last - best.x) > 1e-9 * (last - first):
             found.append(float(best.x))
     return sorted(set(found))

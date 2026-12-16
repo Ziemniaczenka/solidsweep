@@ -14,12 +14,12 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 from OCP.BRepAdaptor import BRepAdaptor_Curve2d
+from OCP.BRepTools import BRepTools_WireExplorer
 from OCP.Geom import Geom_BSplineCurve, Geom_Circle, Geom_Curve, Geom_Line
 from OCP.Geom2d import Geom2d_BSplineCurve, Geom2d_Curve, Geom2d_Line
 from OCP.gp import gp_Ax2, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_Vec, gp_Vec2d
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_REVERSED, TopAbs_WIRE
 from OCP.TopoDS import TopoDS, TopoDS_Edge
-from OCP.BRepTools import BRepTools_WireExplorer
 
 from .. import deadline
 from .fit import interpolate, to_curve
@@ -238,7 +238,7 @@ class _Tracer:
             links[p].append(q)
             links[q].append(p)
 
-        for i, j in {c for d, i, j in keys for c in ([(i, j), (i, j - 1)] if d == 0 else [(i, j), (i - 1, j)])}:
+        for i, j in {c for d, a, b in keys for c in ([(a, b), (a, b - 1)] if d == 0 else [(a, b), (a - 1, b)])}:
             if not (0 <= i < m and 0 <= j < n):
                 continue
             around = [k for k in ((0, i, j), (1, i + 1, j), (0, i, j + 1), (1, i, j)) if k in point]  # bottom, right, top, left
@@ -570,7 +570,8 @@ class _Tracer:
         for i in np.flatnonzero((off > self.tolerance) & (off < 2)) if 3 * len(_PLACES) < len(off) else ():
             # following the slope of f, this can have ended on another curve. Look straight across instead
             k = i // len(_PLACES)
-            found = self._across(self.g.to_ab(fitted_uv[i : i + 1]) - (ab[k + 1] - ab[k]) / 2, self.g.to_ab(fitted_uv[i : i + 1]) + (ab[k + 1] - ab[k]) / 2, np.array([0.5]))
+            middle, half = self.g.to_ab(fitted_uv[i : i + 1]), (ab[k + 1] - ab[k]) / 2
+            found = self._across(middle - half, middle + half, np.array([0.5]))
             if not np.isnan(found[0, 0]):
                 off[i] = min(off[i], float(np.linalg.norm(self.points(found)[0] - on_surface[i])))
         # also in (u, v): close to a pole, an error that is nothing in space can cross the neighbouring edge there
@@ -596,7 +597,7 @@ class _Tracer:
                     line2 = to_curve(interpolate(along, uv))
                 line = Geom_Line(gp_Pnt(*map(float, points[0])), gp_Dir(*map(float, direction)))
                 return TracedCurve(line, line2, 0.0, float(length), None, None, points, uv, float(off))
-        circle = _circle_through(points)
+        circle = circle_through(points)
         if circle is None or circle[4] > 1e-9 * max(circle[3], 1):
             return None
         center, x, z, radius, off = circle
@@ -652,7 +653,9 @@ class _Known:
         """New known points between the points k and k + 1."""
         new = self.tracer._across(self.ab[k], self.ab[k + 1], np.full(len(k), 0.5))
         points = self.tracer.points(new)
-        good = ~np.isnan(new[:, 0]) & (np.minimum(np.linalg.norm(points - self.points[k], axis=1), np.linalg.norm(points - self.points[k + 1], axis=1)) > 1e-9)
+        good = ~np.isnan(new[:, 0]) & (
+            np.minimum(np.linalg.norm(points - self.points[k], axis=1), np.linalg.norm(points - self.points[k + 1], axis=1)) > 1e-9
+        )
         self.ab, self.points = np.insert(self.ab, k[good] + 1, new[good], axis=0), np.insert(self.points, k[good] + 1, points[good], axis=0)
         return bool(good.any())
 
@@ -745,7 +748,7 @@ def _cut_out(spline, a: float, b: float):
     return type(spline)(t, spline.c[first - 1 : first - 1 + len(t) - spline.k - 1], spline.k)
 
 
-def _circle_through(points: np.ndarray):
+def circle_through(points: np.ndarray):
     """(center, x axis, normal, radius, largest deviation) of the circle through points, or None."""
     a, b, c = points[0], points[len(points) // 3], points[2 * len(points) // 3]
     u, v = b - a, c - a

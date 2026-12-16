@@ -94,7 +94,7 @@ class Sheet:
             share = min(1.0, longest / max(abs(su), abs(sv), 1e-300))
             u, v = u - share * su, v - share * sv
             moved = share * (abs(su) * aa**0.5 + abs(sv) * bb**0.5)
-            if moved < 1e-13 or idle > 1 and moved < 1e-11:  # rounding doesn't allow more
+            if moved < 1e-13 or (idle > 1 and moved < 1e-11):  # rounding doesn't allow more
                 break
         return best_at
 

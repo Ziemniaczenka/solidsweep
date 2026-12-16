@@ -74,7 +74,14 @@ class _Level:
 
 
 def sweep_along(
-    body: Solid, motion: GizmoMotion, tolerance: float, clean: bool, report: SweepReport, dump: Dump, method: str | None = None, max_gap: float | None = None
+    body: Solid,
+    motion: GizmoMotion,
+    tolerance: float,
+    clean: bool,
+    report: SweepReport,
+    dump: Dump,
+    method: str | None = None,
+    max_gap: float | None = None,
 ) -> SweepResult:
     """Everything `body` covers on a planar path, without turning.
 
@@ -190,7 +197,9 @@ class Boundary:
                 curves[k] = trace(_WithFunction(self.faces[k], less), lambda points, values: values[:, 0])
             split = split_faces(self.faces, curves, accuracy=1e-3, snap=1e-4)  # OCCT's areas are inaccurate across a fold
         except (TraceError, SplitError) as problem:
-            raise SweepError(f"an envelope folds, because the path bends as much as a face of the body, and it can't be cut there: {problem}") from problem
+            raise SweepError(
+                f"an envelope folds, because the path bends as much as a face of the body, and it can't be cut there: {problem}"
+            ) from problem
         functions, real = dict(self._folded), []
         for k, pieces in enumerate(split.pieces):
             for piece in pieces:
@@ -292,9 +301,8 @@ class Boundary:
                 for piece in pieces:
                     was = not before or self._is_front(face, piece, before, 1)
                     will = after is not None and self._is_front(face, piece, after, 0)
-                    if was != will:
-                        if (cap := self.weld.copy(piece, level.shift)) is not None:
-                            self.add(cap, was)
+                    if was != will and (cap := self.weld.copy(piece, level.shift)) is not None:
+                        self.add(cap, was)
 
     def _is_front(self, face: MovingFace, piece: TopoDS_Face, slab: Slab, end: int) -> bool:
         """Does a piece of the body move outwards right after the start (end = 0) or right before the end (1) of a slab?"""
@@ -386,7 +394,11 @@ class _SlabFaces:
         psi = [lambda t, s=s: self.body.psi(s, self.body.faces[s.face], t) for s in sides]
         if len(sides) == 2 and self._same(edge, *psi):
             # they can fold at different places
-            others = [x for f in flips(psi[1], edge.first, edge.last, self.slab) for x in self._folds(sides[1], f.a, f.b, f.when)] if sides[1].constant is None else []
+            others = (
+                [x for f in flips(psi[1], edge.first, edge.last, self.slab) for x in self._folds(sides[1], f.a, f.b, f.when)]
+                if sides[1].constant is None
+                else []
+            )
             self._turns_of(k, edge, sides[0], psi[0], others)
             self.turns[k, sides[1].face] = self.turns[k, sides[0].face]
             return
@@ -606,7 +618,9 @@ class _SlabFaces:
             for end in (0, 1):
                 exact += self._borders_on_level(i, end, place)
             # the time along a turn is interpolated, so its points can be a bit off along the envelope
-            uses = [u for u in uses if self._is_on(sheet, face, u, 1e-3)] + [u for u in exact if self._is_on(sheet, face, u, max(3 * CLOSE, 2 * BESIDE * face.size))]
+            uses = [u for u in uses if self._is_on(sheet, face, u, 1e-3)] + [
+                u for u in exact if self._is_on(sheet, face, u, max(3 * CLOSE, 2 * BESIDE * face.size))
+            ]
             uses += self._fold_lines(sheet, uses)
             uses = [Use(u.edge, u.forward, u.points, c) for u in uses for c in sheet.places(u.coords)]
             if not uses:
@@ -648,7 +662,7 @@ class _SlabFaces:
                 off = abs(face.geometry.evaluate(uv)[1] @ ahead)
                 bend = abs(face.curvature(uv, np.broadcast_to(ahead, (len(uv), 3))))
                 alone = lambda: all(np.linalg.norm(points + shift - use.points[22], axis=1).min() > 10 * beside for points in traced)
-                if (off < np.maximum(1e-7, CLOSE * bend))[1:-1].all() or (off < beside * bend)[1:-1].all() and alone():
+                if (off < np.maximum(1e-7, CLOSE * bend))[1:-1].all() or ((off < beside * bend)[1:-1].all() and alone()):
                     result.append(Use(use.edge, use.forward, use.points, place(uv, use.coords[:, 1])))
         return result
 

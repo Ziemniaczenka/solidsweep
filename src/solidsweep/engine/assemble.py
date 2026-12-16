@@ -234,7 +234,7 @@ class PointCheck:
             wrong = np.flatnonzero((field.inside(points) != want) & (abs(field.exact(points)) >= self.margin / 20))
             if len(wrong):
                 self.wrong.append(points[wrong[0]])
-                return f"a test point is {'missing' if want[wrong[0]] else 'too much'}: {_at(points[wrong[0]])}"
+                return f"a test point is {'missing' if want[wrong[0]] else 'too much'}: {point_text(points[wrong[0]])}"
         return self._verdict(field, *self._beside_candidates(field, self.FEW))
 
     def all(self, solid: TopoDS_Solid, field: BodyField) -> str | None:
@@ -279,10 +279,11 @@ class PointCheck:
         some = wrong[:: -(-len(wrong) // 5)]
         self._traps += [(p, w) for p, w, sure in zip(points[some], want[some], self.covered.surely(points[some])) if w == sure]
         missed = int(want[wrong].sum())
-        return f"{missed} of {len(points)} test points are missing and {len(wrong) - missed} are too much, one of them at {_at(points[wrong[0]])}"
+        too_much = len(wrong) - missed
+        return f"{missed} of {len(points)} test points are missing and {too_much} are too much, one of them at {point_text(points[wrong[0]])}"
 
 
-def _at(point: np.ndarray) -> str:
+def point_text(point: np.ndarray) -> str:
     return f"({', '.join(f'{x:.3f}' for x in point)})"
 
 

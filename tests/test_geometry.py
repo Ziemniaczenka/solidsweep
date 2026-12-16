@@ -2,7 +2,6 @@
 
 import math
 
-import fixtures as fx
 import numpy as np
 import pytest
 from OCP.BRep import BRep_Tool
@@ -12,6 +11,7 @@ from OCP.Geom import Geom_Circle, Geom_Line
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 from scipy import ndimage
 
+import fixtures as fx
 from solidsweep import LinearMotion, swept_volume
 from solidsweep.geom.fit import fit_curve, fit_surface
 from solidsweep.geom.measure import area, volume

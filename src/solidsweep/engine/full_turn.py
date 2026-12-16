@@ -10,6 +10,7 @@ revolved once. There is no Boolean in 3D.
 import math
 
 import numpy as np
+import OCP.collections as oc
 from build123d import Solid
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
@@ -24,7 +25,6 @@ from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_IN, TopAbs_INTERNAL, TopAbs_ON, TopAbs_SOLID
 from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Shell
 from scipy.optimize import minimize_scalar
-import OCP.collections as oc
 
 from ..debug import Dump
 from ..geom.fit import fit_curve, to_curve
@@ -35,13 +35,15 @@ from .assemble import PointCheck, first_correct, unchanged, unify
 from .boolean import fuse
 from .moves import ON_AXIS, Rotation, cast_arc
 from .result import SweepError, SweepReport, SweepResult
-from .straight import StraightPointTest, _facing, snapped_move, split_along
+from .straight import StraightPointTest, face_side, snapped_move, split_along
 
 SAMPLES = 257  # along each edge, to find where its image turns back
 STRAIGHT = 1e-9  # mm: an image this close to a straight line is one
 
 
-def sweep_full_turn(body: Solid, rotation: Rotation, tolerance: float, clean: bool, report: SweepReport, dump: Dump, max_gap: float | None = None) -> SweepResult:
+def sweep_full_turn(
+    body: Solid, rotation: Rotation, tolerance: float, clean: bool, report: SweepReport, dump: Dump, max_gap: float | None = None
+) -> SweepResult:
     """Everything `body` covers in a full turn about the rotation's axis."""
     report.intervals, report.body_faces = [(0.0, 1.0)], len(unique(body.wrapped, TopAbs_FACE))
     with report.timed("prepare"):
@@ -54,7 +56,7 @@ def sweep_full_turn(body: Solid, rotation: Rotation, tolerance: float, clean: bo
     dump("body", solid)
     with report.timed("split"):
         split = split_along(unique(solid, TopAbs_FACE), rotation, tolerance)
-        sides = [_facing(f, rotation, tolerance) for f in split.faces]
+        sides = [face_side(f, rotation, tolerance) for f in split.faces]
     report.pieces, report.front = len(split.faces), sides.count(1)
     if 1 not in sides:  # a body of revolution about the axis
         return unchanged(body, report)
@@ -116,7 +118,9 @@ class _Outline:
         for e in edges:
             c = BRepAdaptor_Curve(e)
             points = np.array([c.Value(x).Coord() for x in np.linspace(c.FirstParameter(), c.LastParameter(), 1025)])
-            near = lambda k: min(np.linalg.norm(ends[k] - points[[0, -1]], axis=1).max(), np.linalg.norm(ends[k] - points[[-1, 0]], axis=1).max()) < 1e-7
+            near = lambda k: (
+                min(np.linalg.norm(ends[k] - points[[0, -1]], axis=1).max(), np.linalg.norm(ends[k] - points[[-1, 0]], axis=1).max()) < 1e-7
+            )
             if any(near(k) and _from_polyline(points[::32], lines[k]).max() <= 2 * self.tolerance + 1e-9 for k in range(len(kept))):
                 continue
             kept.append(e)
@@ -142,7 +146,9 @@ class _Outline:
         usual = np.linalg.norm(d, axis=1).sum() / (last - first)
         cuts, stops = [first], [speed(first) < 1e-3 * usual]
         for i in np.flatnonzero((d[:-1] * d[1:]).sum(axis=1) < 0) + 1:
-            cuts.append(minimize_scalar(speed, bounds=(t[i - 1], t[i + 1]), method="bounded", options={"xatol": 1e-14 * max(1.0, abs(last - first))}).x)
+            cuts.append(
+                minimize_scalar(speed, bounds=(t[i - 1], t[i + 1]), method="bounded", options={"xatol": 1e-14 * max(1.0, abs(last - first))}).x
+            )
             stops.append(True)
         cuts.append(last)
         stops.append(speed(last) < 1e-3 * usual)
@@ -160,7 +166,8 @@ class _Outline:
         r = np.linalg.norm(out)
         tangent = np.array(d.Coord())
         along = tangent @ self.w
-        return np.array([tangent @ out / r if r > 1e-12 else np.linalg.norm(tangent - along * self.w), along])  # on the axis, r grows whichever way the edge leaves it
+        # on the axis, r grows whichever way the edge leaves it
+        return np.array([tangent @ out / r if r > 1e-12 else np.linalg.norm(tangent - along * self.w), along])
 
     def _turned(self, edge: TopoDS_Edge, points: np.ndarray, r: np.ndarray) -> TopoDS_Edge | None:
         """The edge itself, turned into the half-plane, if it lies in one half-plane through the axis already."""
@@ -305,7 +312,9 @@ def _extreme(function, t: np.ndarray, values: np.ndarray, sign: float) -> float:
     i = int(np.argmin(sign * values))
     best = float(values[i])
     if 0 < i < len(t) - 1:
-        found = minimize_scalar(lambda x: sign * function(x), bounds=(t[i - 1], t[i + 1]), method="bounded", options={"xatol": 1e-14 * max(1.0, abs(t[-1] - t[0]))})
+        found = minimize_scalar(
+            lambda x: sign * function(x), bounds=(t[i - 1], t[i + 1]), method="bounded", options={"xatol": 1e-14 * max(1.0, abs(t[-1] - t[0]))}
+        )
         best = min(best, sign * float(found.fun), key=lambda v: sign * v)
     return best
 

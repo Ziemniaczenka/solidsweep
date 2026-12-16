@@ -2,7 +2,6 @@
 
 import math
 
-import fixtures as fx
 import numpy as np
 import pytest
 from build123d import *
@@ -12,10 +11,8 @@ from OCP.Geom import Geom_Line
 from OCP.gp import gp_Dir, gp_Pnt
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
 
-from test_straight import post_on_a_plate, tapered_and_filleted
-
+import fixtures as fx
 from solidsweep import LinearMotion, PathMotion, SweepError, solid_sweep, swept_volume
-from solidsweep.motion import SweepOrientation
 from solidsweep.engine.assemble import self_intersections
 from solidsweep.engine.covers import PathPointTest
 from solidsweep.engine.curved import Boundary, _FoldsOnSpline
@@ -27,7 +24,9 @@ from solidsweep.geom.prepare import prepare
 from solidsweep.geom.sampling import FaceGeometry
 from solidsweep.geom.topo import ShapeMap, explore, unique
 from solidsweep.geom.weld import Weld
+from solidsweep.motion import SweepOrientation
 from solidsweep.oracle import SweptOracle
+from test_straight import post_on_a_plate, tapered_and_filleted
 
 slow = pytest.mark.slow
 
@@ -48,7 +47,9 @@ def sizes(body):
 
 
 # --- T-F1 to T-F3: the volume is known, as long as the path bends less than the body
-@pytest.mark.parametrize("path", [pytest.param(fx.quarter_arc, id="T-F1"), pytest.param(fx.s_curve, id="T-F2 S-curve"), pytest.param(fx.planar_spline, id="T-F2 spline")])
+@pytest.mark.parametrize(
+    "path", [pytest.param(fx.quarter_arc, id="T-F1"), pytest.param(fx.s_curve, id="T-F2 S-curve"), pytest.param(fx.planar_spline, id="T-F2 spline")]
+)
 def test_f1_f2_sphere(path):
     result = sweep(fx.sphere(), path())
     assert volume(result.solid.wrapped) == pytest.approx(math.pi * 25 * path().length + 4 / 3 * math.pi * 125, rel=1e-7)
@@ -140,11 +141,18 @@ def groove(make_tool):
         pytest.param(fx.plate_with_holes, fx.quarter_arc, id="holes", marks=slow),
         pytest.param(fx.torus, fx.quarter_arc, id="complete ring", marks=slow),
         pytest.param(fx.nurbs_blob, fx.corner_polyline, id="freeform on straight lines", marks=slow),
-        pytest.param(lambda: fillet((Box(30, 20, 6) - Cylinder(5, 6)).edges().filter_by(GeomType.CIRCLE), 1).solid(), lambda: CenterArc((0, 0, 0), 30, 0, 60), id="filleted hole", marks=slow),
+        pytest.param(
+            lambda: fillet((Box(30, 20, 6) - Cylinder(5, 6)).edges().filter_by(GeomType.CIRCLE), 1).solid(),
+            lambda: CenterArc((0, 0, 0), 30, 0, 60),
+            id="filleted hole",
+            marks=slow,
+        ),
         pytest.param(fx.cone, fx.s_curve, id="cone", marks=slow),
         pytest.param(fx.cavity_box, lambda: CenterArc((0, 0, 0), 12, 0, 30), id="cavity survives", marks=slow),
         pytest.param(lambda: groove(lambda: Box(4, 10, 4)), lambda: CenterArc((0, 0, 0), 30, 0, 60), id="groove along the start"),
-        pytest.param(lambda: groove(lambda: Cylinder(2, 10, rotation=(90, 0, 0))), lambda: CenterArc((0, 0, 0), 30, 0, 60), id="round groove", marks=slow),
+        pytest.param(
+            lambda: groove(lambda: Cylinder(2, 10, rotation=(90, 0, 0))), lambda: CenterArc((0, 0, 0), 30, 0, 60), id="round groove", marks=slow
+        ),
         pytest.param(fx.filleted_box, lambda: Line((0, 0), (15, 0)) + CenterArc((15, 20, 0), 20, -90, 60), id="line, then arc", marks=slow),
         pytest.param(lambda: (Rot(20, 35, 50) * fx.box()).solid(), fx.quarter_arc, id="skew box", marks=slow),
         pytest.param(fx.box, lambda: Polyline((0, 0), (30, 0), (10, 25)), id="sharp corner", marks=slow),
@@ -162,7 +170,10 @@ def test_closed_path():
     assert tuple(solid.bounding_box().size) == pytest.approx((90, 90, 10), abs=1e-3)
 
 
-@pytest.mark.parametrize("place", [Location((1, 2, 3), (20, 30, 40)), *(pytest.param(p, marks=slow) for p in (Location((3, 1, 2), (0, 0, 115)), Location((0, 0, 0), (90, 0, 0))))])
+@pytest.mark.parametrize(
+    "place",
+    [Location((1, 2, 3), (20, 30, 40)), *(pytest.param(p, marks=slow) for p in (Location((3, 1, 2), (0, 0, 115)), Location((0, 0, 0), (90, 0, 0))))],
+)
 def test_turning_everything_changes_nothing(place):
     flat = sweep(fx.tombstone(), fx.quarter_arc()).solid
     turned = sweep((place * fx.tombstone()).solid(), place * fx.quarter_arc()).solid
@@ -215,7 +226,9 @@ def test_arcs_that_end_almost_along_a_flat_face(make, start, end):
     fx.assert_covers(sweep(make(), path).solid, make(), PathMotion(path))
 
 
-@pytest.mark.parametrize("body, path", [("sphere", "quarter_arc"), pytest.param("box", "quarter_arc", marks=slow), pytest.param("cylinder", "planar_spline", marks=slow)])
+@pytest.mark.parametrize(
+    "body, path", [("sphere", "quarter_arc"), pytest.param("box", "quarter_arc", marks=slow), pytest.param("cylinder", "planar_spline", marks=slow)]
+)
 def test_cells_agree_with_the_glued_faces(body, path):
     glued, cells = (sweep(fx.BODIES[body](), fx.PATHS[path](), method=m) for m in ("fuse", "cells"))
     assert not glued.report.fallback_used and cells.report.fallback_used
@@ -263,7 +276,14 @@ def boundary(body, path):
         return Boundary(prepared.wrapped, Route(*route, finely=True))
 
 
-QUICK = [("box", "circle"), ("sphere", "planar_spline"), ("filleted_box", "corner_polyline"), ("l_shape", "s_curve"), ("plate_with_holes", "tight_arc"), ("crowned_block", "spline_through_r50")]
+QUICK = [
+    ("box", "circle"),
+    ("sphere", "planar_spline"),
+    ("filleted_box", "corner_polyline"),
+    ("l_shape", "s_curve"),
+    ("plate_with_holes", "tight_arc"),
+    ("crowned_block", "spline_through_r50"),
+]
 BODIES = [b for b in fx.BODIES if b not in ("nurbs_blob", "circle_to_square")]
 PATHS = ["quarter_arc", "s_curve", "planar_spline", "corner_polyline", "circle", "tight_arc", "spline_through_r50"]
 
@@ -291,8 +311,14 @@ def faces_per_edge(found):
     return uses
 
 
-@pytest.mark.parametrize("off", [pytest.param(o, marks=() if o in (6.5e-5, -3e-4) else slow) for o in (-3e-2, -3e-3, -3e-4, -6.5e-5, 1e-5, 3e-5, 6.5e-5, 3e-4, 3e-3, 3e-2)])
-@pytest.mark.parametrize("make", [lambda: Cylinder(20, 4).solid(), pytest.param(fx.filleted_box, marks=slow), pytest.param(tapered_and_filleted, marks=slow)], ids=["cylinder", "filleted box", "tapered"])
+@pytest.mark.parametrize(
+    "off", [pytest.param(o, marks=() if o in (6.5e-5, -3e-4) else slow) for o in (-3e-2, -3e-3, -3e-4, -6.5e-5, 1e-5, 3e-5, 6.5e-5, 3e-4, 3e-3, 3e-2)]
+)
+@pytest.mark.parametrize(
+    "make",
+    [lambda: Cylinder(20, 4).solid(), pytest.param(fx.filleted_box, marks=slow), pytest.param(tapered_and_filleted, marks=slow)],
+    ids=["cylinder", "filleted box", "tapered"],
+)
 def test_boundary_closes_if_a_path_starts_almost_along_an_edge(make, off):
     """The silhouette is 0.00001 to 0.01 mm beside the edge at which a round face ends, or is cut in two. One of these once took forever."""
     faces_per_edge(boundary(make(), CenterArc((0, 0, 0), 30, off, 60 - off)))
@@ -317,7 +343,9 @@ def test_a_path_ends_exactly_along_a_flat_face_if_it_almost_does():
     assert not turn.straight and tail.straight
     assert tail.piece.length == pytest.approx(40 * tiny, rel=1e-6)
     assert np.linalg.norm(tail.shift(np.array([0.0])) - turn.shift(np.array([turn.last]))) < 1e-12
-    assert np.linalg.norm(tail.shift(np.array([tail.last]))[0] - np.subtract(*(tuple(CenterArc((0, 0, 0), 40, 30, 60.001) @ i) for i in (1, 0)))) < 1e-8
+    assert (
+        np.linalg.norm(tail.shift(np.array([tail.last]))[0] - np.subtract(*(tuple(CenterArc((0, 0, 0), 40, 30, 60.001) @ i) for i in (1, 0)))) < 1e-8
+    )
     assert [s.straight for s in slabs(fx.box(), CenterArc((0, 0, 0), 40, -0.001, 60))] == [True, False]
     assert [s.straight for s in slabs(fx.box(), CenterArc((0, 0, 0), 40, 30, 60.1))] == [False]  # 0.00006 mm is a step
 
@@ -338,7 +366,14 @@ def test_when_is_the_inverse_of_angle(path):
 
 
 # --- the point test
-@pytest.mark.parametrize("body, path", [("tombstone", "quarter_arc"), pytest.param("filleted_box", "planar_spline", marks=slow), pytest.param("plate_with_holes", "corner_polyline", marks=slow)])
+@pytest.mark.parametrize(
+    "body, path",
+    [
+        ("tombstone", "quarter_arc"),
+        pytest.param("filleted_box", "planar_spline", marks=slow),
+        pytest.param("plate_with_holes", "corner_polyline", marks=slow),
+    ],
+)
 def test_points_agree_with_the_oracle(body, path):
     body, motion = fx.BODIES[body](), PathMotion(fx.PATHS[path]())
     covered, oracle = PathPointTest(body, Route(motion, *sizes(body))), SweptOracle(body, motion)

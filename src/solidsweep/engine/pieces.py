@@ -137,10 +137,11 @@ class _Draft:
             self.kind = "other"
             before = np.concatenate([[0], np.cumsum(curve.multiplicity)])
             start, end = (int(abs(curve.knots - u).argmin()) for u in (self.first, self.last))
-            self._handles = [(i := before[start + 1] - curve.degree - 1, i + 1), (i := before[end] - 1, i - 1)]  # the poles that decide the direction at the ends
+            # the poles that decide the direction at the ends
+            self._handles = [(i := before[start + 1] - curve.degree - 1, i + 1), (i := before[end] - 1, i - 1)]
             self.arms = []
             for (a, b), p in zip(self._handles, self.points):
-                known = 0 <= min(a, b) and max(a, b) < len(poles) and np.linalg.norm(poles[a] - p) < 1e-9
+                known = min(a, b) >= 0 and max(a, b) < len(poles) and np.linalg.norm(poles[a] - p) < 1e-9
                 self.arms.append(max(float(np.linalg.norm(poles[b] - poles[a])), 1e-9) if known else np.inf)
             self._poles = poles
 

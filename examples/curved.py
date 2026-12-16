@@ -17,7 +17,6 @@ TESTS = Path(__file__).resolve().parents[1] / "tests"
 sys.path.insert(0, str(TESTS))
 import fixtures  # the test bodies and paths
 
-
 # %% Gallery: gray = the body at the start, orange = what it covers. Rows = paths, columns = bodies. Takes about 2 minutes
 BODIES = [fixtures.sphere, fixtures.cylinder, fixtures.box, fixtures.l_shape, fixtures.tombstone, fixtures.filleted_box]
 PATHS = [fixtures.quarter_arc, fixtures.s_curve, fixtures.planar_spline, fixtures.corner_polyline]
@@ -44,7 +43,9 @@ show(block, pin, track, names=["block", "pin", "track"], colors=["lightblue", "g
 # %% Tight bends: the path bends more than the body, so the surface it draws folds back over itself.
 # Gluing the faces can't solve this, the cell method can
 bodies, sweeps = [], []
-for column, (body, path) in enumerate([(Sphere(10), fixtures.tight_arc()), (Cylinder(10, 5), fixtures.tight_arc()), (fixtures.crowned_block(), fixtures.spline_through_r50())]):
+for column, (body, path) in enumerate(
+    [(Sphere(10), fixtures.tight_arc()), (Cylinder(10, 5), fixtures.tight_arc()), (fixtures.crowned_block(), fixtures.spline_through_r50())]
+):
     spot, body = Pos(column * 45, 0, 0), body.solid()
     result = swept_volume(body, PathMotion(path))
     print(f"{len(result.solid.faces())} faces, cell method: {result.report.fallback_used}")

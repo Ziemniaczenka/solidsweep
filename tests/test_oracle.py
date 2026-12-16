@@ -2,11 +2,11 @@
 
 import math
 
-import fixtures as fx
 import numpy as np
 import pytest
 from build123d import *
 
+import fixtures as fx
 from solidsweep import swept_volume
 from solidsweep.motion import LinearMotion, PathMotion, SweepOrientation
 from solidsweep.oracle import SweptOracle, boundary_check, mc_compare, mc_volume
@@ -41,13 +41,17 @@ def test_field_bounds_are_never_wrong(name):
     assert abs(field.exact(q[:300]) - want[:300]).max() < 1e-6
 
 
-@pytest.mark.parametrize("name", [n if n not in ("nurbs_blob", "circle_to_square", "torus") else pytest.param(n, marks=pytest.mark.slow) for n in fx.BODIES])
+@pytest.mark.parametrize(
+    "name", [n if n not in ("nurbs_blob", "circle_to_square", "torus") else pytest.param(n, marks=pytest.mark.slow) for n in fx.BODIES]
+)
 def test_field_signs(name):
     """Near the surface the mesh may not decide. Compare every sign it gives with OCCT's classifier."""
     field = BodyField(fx.BODIES[name]())
     rng = np.random.default_rng(3)
     anywhere = rng.uniform(field.vertices.min(axis=0) - 1, field.vertices.max(axis=0) + 1, (1500, 3))
-    close = field._corners.mean(axis=1)[rng.integers(len(field._corners), size=1500)] + rng.normal(size=(1500, 3)) * rng.choice([0.005, 0.03, 0.2], (1500, 1))
+    close = field._corners.mean(axis=1)[rng.integers(len(field._corners), size=1500)] + rng.normal(size=(1500, 3)) * rng.choice(
+        [0.005, 0.03, 0.2], (1500, 1)
+    )
     q = np.vstack([anywhere, close])
     state = field.classify(q)
     for low, high in (field.bounds(q), field.mesh_bounds(q)):
@@ -62,7 +66,11 @@ def test_field_at_the_poles_of_a_moved_sphere():
     assert field.near < 0.02
     rng = np.random.default_rng(8)
     tilt, turn, r = rng.uniform(0, 0.12, 2000), rng.uniform(0, 2 * np.pi, 2000), rng.uniform(4.5, 5.5, 2000)
-    q = r[:, None] * np.stack([np.sin(tilt) * np.cos(turn), np.sin(tilt) * np.sin(turn), np.cos(tilt) * rng.choice([-1, 1], 2000)], axis=1) + [40, 0, 0]
+    q = r[:, None] * np.stack([np.sin(tilt) * np.cos(turn), np.sin(tilt) * np.sin(turn), np.cos(tilt) * rng.choice([-1, 1], 2000)], axis=1) + [
+        40,
+        0,
+        0,
+    ]
     low, high = field.mesh_bounds(q)
     assert (low <= r - 5 + 1e-9).all() and (r - 5 <= high + 1e-9).all()
     assert abs(field.exact(q) - (r - 5)).max() < 1e-9
@@ -107,7 +115,11 @@ def _vector_box(v):
 
 @pytest.mark.parametrize(
     "make",
-    [*(pytest.param(lambda v=v: _vector_box(v), id=f"T-A1 {v}", marks=pytest.mark.slow) for v in fx.VECTORS), pytest.param(_arc_sphere, id="T-F1"), pytest.param(_spline_cylinder, id="T-F3")],
+    [
+        *(pytest.param(lambda v=v: _vector_box(v), id=f"T-A1 {v}", marks=pytest.mark.slow) for v in fx.VECTORS),
+        pytest.param(_arc_sphere, id="T-F1"),
+        pytest.param(_spline_cylinder, id="T-F3"),
+    ],
 )
 def test_mc_volume_matches_the_formula(make):
     body, motion, want = make()

@@ -2,7 +2,6 @@
 
 import math
 
-import fixtures as fx
 import numpy as np
 import pytest
 from build123d import *
@@ -11,6 +10,7 @@ from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS
 
+import fixtures as fx
 from solidsweep import LinearMotion, SweepError, solid_sweep, swept_volume
 from solidsweep.engine.assemble import GAP, PointCheck, cancel_pairs, problem_with, self_intersections, solid_from_faces
 from solidsweep.engine.boolean import fuse
@@ -81,7 +81,10 @@ def test_a4_tombstone_along_its_hole():
         pytest.param("tombstone", (10, 0, 0), id="T-A5"),
         pytest.param("l_shape", (10, 10, 0), id="T-A6"),
         pytest.param("filleted_box", (7, 5, 3), id="T-A7 filleted_box"),
-        *(pytest.param(n, (7, 5, 3), id=f"T-A7 {n}", marks=pytest.mark.slow) for n in ("plate_with_holes", "cavity_box", "nurbs_blob", "step_round_trip")),
+        *(
+            pytest.param(n, (7, 5, 3), id=f"T-A7 {n}", marks=pytest.mark.slow)
+            for n in ("plate_with_holes", "cavity_box", "nurbs_blob", "step_round_trip")
+        ),
     ],
 )
 def test_a5_to_a7(name, vector):
@@ -135,7 +138,14 @@ def test_difficult(make, vector):
     compare(body, vector, result.solid)
 
 
-@pytest.mark.parametrize("vector", [(-2.091, -7.424, -0.56), (0, 5, 1e-3), *(pytest.param(v, marks=pytest.mark.slow) for v in [(1.545, 2.871, -0.792), (0.087, -10.059, -1.219), (3, 4, 0.01)])])
+@pytest.mark.parametrize(
+    "vector",
+    [
+        (-2.091, -7.424, -0.56),
+        (0, 5, 1e-3),
+        *(pytest.param(v, marks=pytest.mark.slow) for v in [(1.545, 2.871, -0.792), (0.087, -10.059, -1.219), (3, 4, 0.01)]),
+    ],
+)
 def test_sphere_with_a_silhouette_close_to_its_pole(vector):
     """There the silhouette's angle u turns by 180 degrees within a fraction of a millimetre."""
     solid = swept_volume(fx.sphere(), LinearMotion(vector)).solid
@@ -150,7 +160,19 @@ def test_sphere_with_a_silhouette_close_to_its_pole(vector):
     "name, tiny",
     [
         *(("sphere", 1e-3), ("cylinder", 1e-12)),
-        *(pytest.param(n, t, marks=pytest.mark.slow) for n, t in [("sphere", 1e-1), ("sphere", 1e-5), ("sphere", 1e-12), ("cylinder", 1e-1), ("cylinder", 1e-3), ("cylinder", 1e-5), ("filleted_box", 1e-3), ("filleted_box", 1e-12)]),
+        *(
+            pytest.param(n, t, marks=pytest.mark.slow)
+            for n, t in [
+                ("sphere", 1e-1),
+                ("sphere", 1e-5),
+                ("sphere", 1e-12),
+                ("cylinder", 1e-1),
+                ("cylinder", 1e-3),
+                ("cylinder", 1e-5),
+                ("filleted_box", 1e-3),
+                ("filleted_box", 1e-12),
+            ]
+        ),
     ],
 )
 def test_almost_along_an_axis(name, tiny):
@@ -162,7 +184,13 @@ def test_almost_along_an_axis(name, tiny):
     assert boundary_check(solid, motion, body, 1000).max() < TOLERANCE
 
 
-@pytest.mark.parametrize("vector, method", [((0.1, 5, -0.03), "fuse"), *(pytest.param(*c, marks=pytest.mark.slow) for c in [((0.1, 5, -0.03), "cells"), ((0.2, 5, -0.07), "fuse"), ((0.2, 5, -0.07), "cells")])])
+@pytest.mark.parametrize(
+    "vector, method",
+    [
+        ((0.1, 5, -0.03), "fuse"),
+        *(pytest.param(*c, marks=pytest.mark.slow) for c in [((0.1, 5, -0.03), "cells"), ((0.2, 5, -0.07), "fuse"), ((0.2, 5, -0.07), "cells")]),
+    ],
+)
 def test_about_one_degree_off_an_axis(vector, method):
     """On curved paths this happens in almost every sweep of a filleted part. See test_silhouettes_never_run_back()"""
     solid = fx.assert_valid_solid(swept_volume(fx.filleted_box(), LinearMotion(vector), method=method).solid)
@@ -199,7 +227,9 @@ def test_cavity_survives():
     assert volume(solid.wrapped) == pytest.approx(outside - 7 * 8 * 9, rel=1e-9)
 
 
-@pytest.mark.parametrize("vector", [(0, 20, 0), *(pytest.param(v, marks=pytest.mark.slow) for v in [(0, 10, 5), (3, -8, 6), (0.626, -1.73, -1.367), (13.147, 0, 0)])])
+@pytest.mark.parametrize(
+    "vector", [(0, 20, 0), *(pytest.param(v, marks=pytest.mark.slow) for v in [(0, 10, 5), (3, -8, 6), (0.626, -1.73, -1.367), (13.147, 0, 0)])]
+)
 def test_real_part(vector):
     body = fx.ffc_guide()
     solid = fx.assert_valid_solid(swept_volume(body, LinearMotion(vector)).solid)

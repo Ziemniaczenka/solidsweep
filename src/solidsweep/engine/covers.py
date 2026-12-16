@@ -183,11 +183,11 @@ def _deepest(f, a: np.ndarray, b: np.ndarray, tolerance: float) -> tuple[np.ndar
         if not len(todo):
             break
         left = fc[todo] < fd[todo]
-        l, r = todo[left], todo[~left]
-        b[l], d[l], fd[l] = d[l], c[l], fc[l]
-        c[l] = b[l] - ratio * (b[l] - a[l])
-        fc[l] = f(l, c[l])
-        a[r], c[r], fc[r] = c[r], d[r], fd[r]
-        d[r] = a[r] + ratio * (b[r] - a[r])
-        fd[r] = f(r, d[r])
+        lo, hi = todo[left], todo[~left]
+        b[lo], d[lo], fd[lo] = d[lo], c[lo], fc[lo]
+        c[lo] = b[lo] - ratio * (b[lo] - a[lo])
+        fc[lo] = f(lo, c[lo])
+        a[hi], c[hi], fc[hi] = c[hi], d[hi], fd[hi]
+        d[hi] = a[hi] + ratio * (b[hi] - a[hi])
+        fd[hi] = f(hi, d[hi])
     return np.minimum(fc, fd), np.where(fc < fd, c, d)

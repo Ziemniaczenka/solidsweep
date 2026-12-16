@@ -8,10 +8,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
+import OCP.collections as oc
 from OCP.Geom import Geom_BSplineCurve, Geom_BSplineSurface
 from OCP.Geom2d import Geom2d_BSplineCurve
 from OCP.gp import gp_Pnt, gp_Pnt2d
-import OCP.collections as oc
 from scipy.interpolate import BSpline, make_interp_spline
 
 DEGREE = 5
@@ -51,7 +51,9 @@ class Fitted:
         return float(self.s[-1])
 
 
-def fit_by_length(function: Callable[[np.ndarray], np.ndarray], x: np.ndarray, kinks: np.ndarray, tolerance: float, limit: int = 1500) -> Fitted | None:
+def fit_by_length(
+    function: Callable[[np.ndarray], np.ndarray], x: np.ndarray, kinks: np.ndarray, tolerance: float, limit: int = 1500
+) -> Fitted | None:
     """Spline through function(x) -> (N, 3 + more), by the length of the first three components.
 
     The function may stand still or rush in places: the samples get as dense as the curve needs them, from the start
@@ -137,7 +139,12 @@ def fit_curve(function: Callable[[np.ndarray], np.ndarray], a: float, b: float, 
 
 
 def fit_surface(
-    function: Callable[[np.ndarray, np.ndarray], np.ndarray], u: tuple[float, float], v: tuple[float, float], tolerance: float, start: tuple[int, int] = (9, 9), limit: int = 257
+    function: Callable[[np.ndarray, np.ndarray], np.ndarray],
+    u: tuple[float, float],
+    v: tuple[float, float],
+    tolerance: float,
+    start: tuple[int, int] = (9, 9),
+    limit: int = 257,
 ) -> tuple[Geom_BSplineSurface, float]:
     """B-spline surface through function(u, v) -> (surface, largest error at the middles between the samples).
 
