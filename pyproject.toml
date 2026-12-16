@@ -50,7 +50,7 @@ ignore = [
 allowed-confusables = ["×"]
 
 [tool.ruff.lint.per-file-ignores]
-"{tests,examples}/*" = ["F403", "F405"]  # from build123d import *, as build123d's own examples do
+"{tests,examples,tools}/*" = ["F403", "F405"]  # from build123d import *, as build123d's own examples do
 "examples/*" = ["E402"]  # the test bodies are imported after sys.path names the tests folder
 
 [tool.pytest.ini_options]
