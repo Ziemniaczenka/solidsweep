@@ -231,7 +231,7 @@ The volume of a full turn follows from Pappus's rule: the area $A$ of the outlin
 
 ### Where the axis passes through a face
 
-Partial turns of a body whose surface the axis passes through at a point aren't supported in 0.1.0, unless the surface is flat and square to the axis there. Examples are a pin lying across the axis, a cone tilted through it, and a ball around a point of it. A silhouette runs through every such point, and the wall it draws has a pole there. For the pin it is a quarter of a sphere inside the pin that touches its surface only at the poles, and OCCT's Booleans fail on such contacts. For the ball the solid is right, but `BRepAlgoAPI_Check` aborts on it, so it can't be checked, and it is rejected.
+Partial turns of a body whose surface the axis passes through at a point aren't supported yet, unless the surface is flat and square to the axis there. Examples are a pin lying across the axis, a cone tilted through it, and a ball around a point of it. A silhouette runs through every such point, and the wall it draws has a pole there. For the pin it is a quarter of a sphere inside the pin that touches its surface only at the poles, and OCCT's Booleans fail on such contacts. For the ball the solid is right, but `BRepAlgoAPI_Check` aborts on it, so it can't be checked, and it is rejected.
 
 These turns raise a `SweepError` that names the point and says that a full turn works. A flat face square to the axis is no problem: it slides and draws no wall. So a box or a lever with a hub that the axis passes through from top to bottom works, and so do bodies that touch the axis along a face or an edge. The tests keep the three cases above as expected failures, so a fix shows up.
 

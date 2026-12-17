@@ -182,7 +182,7 @@ if __name__ == "__main__":
             draw.line([(x0 + a * (x1 - x0), y0 + a * (y1 - y0)), (x0 + b * (x1 - x0), y0 + b * (y1 - y0))], fill=(200, 40, 40), width=3)
         return im
 
-    # a solid hub, so the axis passes through its flat ends. Without the fillet: lever_move()'s fails at 200 (Dec 16, 2026)
+    # a solid hub, so the axis passes through its flat ends
     lever = Pos(15, 0, 0) * Box(30, 6, 4) + Cylinder(5, 8)
     hub_turn = solid_revolve(lever, Axis.Z, 200)
     pin = Rot(90, 0, 0) * Cylinder(1.5, 16)  # lies along Y, the axis Z passes through its round side
