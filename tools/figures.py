@@ -197,3 +197,5 @@ if __name__ == "__main__":
         panels.append(text(im, (300, 480), note, size=26, anchor="ma"))
     side_by_side(panels).save(DOCS / "turns.png")
     print(f"docs/turns.png, {time.perf_counter() - started:.0f} s in all")
+
+# %%

@@ -1,4 +1,4 @@
-"""Better surfaces for the walls that curves draw along a straight move.
+"""Better surfaces for the walls that curves draw along a straight move, and planes for flat walls of a turn.
 
 OCCT describes such a wall by the curve itself: point(s, height) = curve(s) + height * direction. Where the curve runs
 along the move, a step in s hardly moves the point sideways, and OCCT's intersections lose track there. The same
@@ -11,9 +11,10 @@ import numpy as np
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepCheck import BRepCheck_Face, BRepCheck_NoError
-from OCP.Geom import Geom_Plane, Geom_SurfaceOfLinearExtrusion
+from OCP.BRepTools import BRepTools
+from OCP.Geom import Geom_Plane, Geom_SurfaceOfLinearExtrusion, Geom_SurfaceOfRevolution
 from OCP.Geom2d import Geom2d_Line
-from OCP.gp import gp_Ax3, gp_Dir, gp_Dir2d, gp_Pnt2d
+from OCP.gp import gp_Ax1, gp_Ax3, gp_Dir, gp_Dir2d, gp_Pnt, gp_Pnt2d, gp_Vec
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD
 from OCP.TopExp import TopExp
 from OCP.TopLoc import TopLoc_Location
@@ -80,6 +81,40 @@ def turn_plane(wall: TopoDS_Face) -> bool:
     turned = Geom_Plane(gp_Ax3(axes.Location(), axes.Direction().Reversed(), axes.XDirection()))
     builder.UpdateFace(wall, turned, TopLoc_Location(), 1e-7)
     return True
+
+
+def flatten_turned(wall: TopoDS_Face, axis: gp_Ax1, tolerance: float = 1e-7) -> bool:
+    """Give a wall that a turn draws from a curve square to the axis a plane. True if it did.
+
+    OCCT turns lines into planes, but other curves, like the arc at the top of a fillet, into surfaces of revolution.
+    Where such a wall lies on a flat face of another solid, a Boolean then sees two surfaces of different kinds on each
+    other, can't join them, and gives an invalid solid.
+    """
+    old = BRep_Tool.Surface_s(wall)
+    if not isinstance(old, Geom_SurfaceOfRevolution):
+        return False
+    up = np.array(axis.Direction().Coord())
+    heights = [np.array(p) @ up for e in explore(wall, TopAbs_EDGE) for p in _edge_points(TopoDS.Edge(e))]
+    if max(heights) - min(heights) > tolerance:
+        return False
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(wall)
+    point, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
+    old.D1((u0 + u1) / 2, (v0 + v1) / 2, point, du, dv)
+    normal = du.Crossed(dv)
+    if normal.Magnitude() < 1e-12:
+        return False
+    side = 1.0 if normal.Dot(gp_Vec(axis.Direction())) > 0 else -1.0
+    builder, location = BRep_Builder(), TopLoc_Location()
+    old = BRep_Tool.Surface_s(wall, location)
+    for edge in ShapeMap(explore(wall, TopAbs_EDGE)).shapes:
+        builder.UpdateEdge(TopoDS.Edge(edge), None, old, location, 0.0)  # on planes OCCT finds these curves itself
+    builder.UpdateFace(wall, Geom_Plane(point, gp_Dir(*(side * up).tolist())), TopLoc_Location(), tolerance)
+    return True
+
+
+def _edge_points(edge: TopoDS_Edge, count: int = 9) -> list[tuple[float, float, float]]:
+    curve = BRepAdaptor_Curve(edge)
+    return [curve.Value(s).Coord() for s in np.linspace(curve.FirstParameter(), curve.LastParameter(), count)]
 
 
 def _points(curve: BRepAdaptor_Curve, s: np.ndarray) -> np.ndarray:

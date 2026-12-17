@@ -137,6 +137,35 @@ def test_a_filleted_box_beside_the_axis():
     fx.assert_covers(swept_volume(body, motion).solid, body, motion)
 
 
+def filleted_lever():
+    """The lever of the README's picture: an arm with a rounded tip, and a hub with a hole that the axis runs through."""
+    lever = Pos(15, 0, 0) * Box(30, 6, 4) + Cylinder(5, 8) - Cylinder(2, 8)
+    return fillet(lever.edges().filter_by(Axis.Z).group_by(Axis.X)[-1], 2.5).solid()
+
+
+def test_a_filleted_lever_by_any_angle():
+    """Partial turns of this lever failed at 120, 200, 270 and 359 degrees. The arcs at the top of the fillets drew
+    walls that OCCT made surfaces of revolution: flat, but not planes, so a Boolean couldn't join them with the planar
+    walls of the flat tip lying on them. As long as neither end reaches the start, each further degree adds the same
+    ring: the arm, 4 high, from r = 5 to the farthest point of the fillets."""
+    body = filleted_lever()
+    small, large = revolve(body, 120).solid, revolve(body, 270).solid
+    for result in (small, large):
+        fx.assert_valid_solid(result)
+        flat = [f for f in result.faces() if f.bounding_box().size.Z < 1e-9]
+        assert flat and all(f.geom_type == GeomType.PLANE for f in flat)
+    reach = math.hypot(27.5, 0.5) + 2.5
+    assert large.volume - small.volume == pytest.approx(math.radians(150) * 4 * (reach**2 - 5**2) / 2, rel=1e-9)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("degrees", [200, 359])
+def test_a_filleted_lever_is_right_everywhere(degrees):
+    body = filleted_lever()
+    motion = RevolveMotion(Axis.Z, degrees)
+    fx.assert_covers(swept_volume(body, motion).solid, body, motion)
+
+
 ZERO = r"-?0\.000"
 FIRST_PIERCED = {  # where the error says the axis passes through the surface: the lowest such point
     "pin across the axis": rf"\({ZERO}, {ZERO}, -3\.000\)",

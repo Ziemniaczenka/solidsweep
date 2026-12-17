@@ -47,7 +47,7 @@ from .facing import Special
 from .moves import Move, Rotation, Translation
 from .result import OCCT_ERRORS, SweepError, SweepReport, SweepResult
 from .trimmer import cell_method
-from .walls import improve_wall, turn_plane
+from .walls import flatten_turned, improve_wall, turn_plane
 
 FLAT = 1e-9  # |normal . direction| below this: sliding
 
@@ -157,6 +157,8 @@ class _Pieces:
     def _extrusion(self):
         operation = self.move.sweep(compound(self.front))
         for wall in unique(operation.Shape(), TopAbs_FACE):
+            if isinstance(self.move, Rotation):
+                flatten_turned(wall, self.move.axis)
             turn_plane(wall)
         return operation
 

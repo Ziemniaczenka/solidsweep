@@ -7,6 +7,7 @@
 - `swept_volume()`: `tolerance` has to be given by name, like the other options and like in `solid_sweep()`.
 - `print(result.report)` shows a short summary: pieces, method, fit error, time per stage, warnings.
 - Fixed: a body with a half sphere on top, such as a cylinder with a round head (`Cylinder(2, 6) + Pos(0, 0, 3) * Sphere(2)`), stopped before the sweep began with a bare `ValueError` ("the closed faces of the body can't be cut in two"). Cutting its closed faces in two left an edge that OCCT's check rejected. That edge is now repaired. If the cut still fails for some body, the `SweepError` says what to try.
+- Fixed: partial turns of a lever with a rounded tip (a box arm with filleted corners, a hub around the axis) failed at many angles, such as 120°, 200°, 270° and 359°. The arc at the top of a fillet drew a flat wall that OCCT describes as a surface of revolution. Where it lay on the plane wall of the flat tip, the Boolean couldn't join the two. Flat walls of a turn are now planes.
 - build123d `>=0.13,<0.14` instead of exactly 0.13.0.
 - The code passes ruff (settings in `pyproject.toml`); package links and keywords in `pyproject.toml`.
 

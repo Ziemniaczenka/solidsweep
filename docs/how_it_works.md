@@ -206,7 +206,7 @@ They use the [steps of straight moves](#straight-moves-step-by-step), with circl
 
 - The silhouettes are traced where $n(x) \cdot \bigl(\omega \times (x - a)\bigr) = 0$. The speed is divided by the largest distance of the body from the axis, so that its values are about 1, like the vector of a straight move.
 - Curves and edges that pass through the axis are cut there. A point on the axis doesn't move, so $h = 0$ there whatever the normal does.
-- The front pieces are turned instead of extruded (`BRepPrimAPI_MakeRevol`). The walls that the silhouettes draw are surfaces of revolution.
+- The front pieces are turned instead of extruded (`BRepPrimAPI_MakeRevol`). The walls that the silhouettes draw are surfaces of revolution. A curve square to the axis draws a flat wall, and it gets a plane: OCCT makes planes only from lines, and its Booleans can't join a flat surface of revolution with a plane that it lies on (`flatten_turned()` in `engine/walls.py`).
 - The rays that find pieces running into the body, and the point test, follow circles: a point is covered if its arc back to where the turn started meets the body.
 - An axis that is almost along an axis of the body, or almost through the centre of a sphere or the axis of a cylinder, becomes exactly that, if no point moves by more than the tolerance. An angle that is that close to 360° becomes a full turn.
 - Faces that slide all the time are surfaces of revolution about the axis: planes across it, and cylinders, cones, spheres and tori around it. A body made of nothing else covers only itself, and is returned unchanged.
