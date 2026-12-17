@@ -6,7 +6,7 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.Geom import Geom_BSplineCurve, Geom_TrimmedCurve
 from OCP.Geom2d import Geom2d_Line
-from OCP.ShapeFix import ShapeFix_Shape, ShapeFix_ShapeTolerance
+from OCP.ShapeFix import ShapeFix_Edge, ShapeFix_Shape, ShapeFix_ShapeTolerance
 from OCP.ShapeUpgrade import ShapeUpgrade_ShapeDivideClosed
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL, TopAbs_SOLID, TopAbs_VERTEX
 from OCP.TopoDS import TopoDS_Solid
@@ -34,10 +34,29 @@ def prepare(body: Solid) -> TopoDS_Solid:
     divide.Perform()
     divided = list(explore(divide.Result(), TopAbs_SOLID))
     if len(divided) == 1:
+        _fix_same_parameter(divided[0])
         _make_cuts_exact(divided[0], ShapeMap(explore(solids[0], TopAbs_EDGE)))
     if len(divided) != 1 or not BRepCheck_Analyzer(divided[0]).IsValid():
-        raise ValueError("the closed faces of the body can't be cut in two")
+        raise PrepareError(
+            "OCCT couldn't cut the body's closed faces (cylinders, spheres, tori...) in two without breaking them. The body "
+            "itself is valid. Try it turned: sweep the body turned (by 90° or 180°) along a move turned the same way, and turn "
+            "the result back. The seams of its closed faces then lie elsewhere"
+        )
     return divided[0]
+
+
+class PrepareError(RuntimeError):
+    """A valid body couldn't be made ready for the engine."""
+
+
+def _fix_same_parameter(solid: TopoDS_Solid) -> None:
+    """ShapeDivideClosed may leave an edge flagged as not same-parameter: a former seam whose 3D curve runs past 2 pi, as
+    the meridian of a Boolean's upper half sphere does (Dec 17, 2026). As a seam it passed the check, as an edge between two
+    faces it doesn't. Only flagged edges are touched."""
+    fix = ShapeFix_Edge()
+    for edge in unique(solid, TopAbs_EDGE):
+        if not (BRep_Tool.SameParameter_s(edge) and BRep_Tool.SameRange_s(edge)):
+            fix.FixSameParameter(edge)
 
 
 def _make_cuts_exact(solid: TopoDS_Solid, before: ShapeMap) -> None:

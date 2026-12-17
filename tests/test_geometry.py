@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import pytest
+from build123d import Box, Cylinder, Pos, Sphere
 from OCP.BRep import BRep_Tool
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCP.BRepCheck import BRepCheck_Analyzer
@@ -129,6 +130,23 @@ def test_split_bodies_stay_closed(name, direction):
             if not BRep_Tool.Degenerated_s(e):
                 uses.setdefault(edges.add(e), []).append(e.Orientation())
     assert all(len(u) == 2 and u[0] != u[1] for u in uses.values())  # every edge joins two pieces
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(fx.round_head_pin, id="pin"),
+        pytest.param(lambda: Cylinder(2, 6) + Pos(0, 0, 3) * Sphere(2) + Pos(0, 0, -3) * Sphere(2), id="capsule"),
+        pytest.param(lambda: Box(4, 4, 4) + Pos(0, 0, 2) * Sphere(1.5), id="dome on a box"),
+    ],
+)
+def test_prepare_half_spheres(make):
+    """Bodies that only broke in prepare(): ShapeDivideClosed flagged a former seam as not same-parameter."""
+    body = make().solid()
+    solid = prepare(body)
+    assert BRepCheck_Analyzer(solid).IsValid()
+    assert all(BRep_Tool.SameParameter_s(e) and BRep_Tool.SameRange_s(e) for e in unique(solid, TopAbs_EDGE))
+    assert volume(solid) == pytest.approx(volume(body.wrapped), rel=1e-9)
 
 
 def test_fitted_torus_patch():

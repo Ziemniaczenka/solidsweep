@@ -67,6 +67,13 @@ def test_a3_sphere():
     compare(fx.sphere(), (7, 5, 3), solid)
 
 
+def test_round_head_pin():
+    """Convex: V0 + 10 * its shadow along X, a 4 x 6 rectangle with a half circle r 2."""
+    solid = sweep(fx.round_head_pin(), (10, 0, 0))
+    assert volume(solid.wrapped) == pytest.approx(24 * math.pi + 16 / 3 * math.pi + 10 * (24 + 2 * math.pi), rel=1e-6)
+    compare(fx.round_head_pin(), (10, 0, 0), solid)
+
+
 def test_a4_tombstone_along_its_hole():
     solid = sweep(fx.tombstone(), (0, 0, 10))
     assert volume(solid.wrapped) == pytest.approx((fx.TOMBSTONE_PROFILE - fx.TOMBSTONE_HOLE) * 15, rel=1e-6)

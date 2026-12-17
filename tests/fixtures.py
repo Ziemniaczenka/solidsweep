@@ -148,6 +148,12 @@ def crowned_block():
     return extrude(make_face(side + Polyline((-10, 5), (-10, -5), (10, -5), (10, 5))), 5).solid()
 
 
+def round_head_pin():
+    """Cylinder r 2, 6 long, with a half sphere on top: a Boolean. OCCT's cut of its closed faces left the quarter spheres
+    invalid until Dec 17, 2026 (an edge flagged as not same-parameter). Not in BODIES: tested where it broke."""
+    return (Cylinder(2, 6) + Pos(0, 0, 3) * Sphere(2)).solid()
+
+
 BODIES = {
     f.__name__: f
     for f in (

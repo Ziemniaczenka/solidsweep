@@ -88,6 +88,11 @@ def test_box_on_an_arc():
     assert volume(sweep(fx.box(), fx.quarter_arc()).solid.wrapped) == pytest.approx(5 * (20 * 10 + 40 * (20 + 10)), rel=1e-9)
 
 
+def test_round_head_pin_on_an_arc():
+    body, path = fx.round_head_pin(), fx.quarter_arc()
+    fx.assert_covers(sweep(body, path).solid, body, PathMotion(path))
+
+
 # --- T-F10 and T-F11: the path bends more than a face of the body, so the envelope runs back over itself
 FOLDS = [
     pytest.param(lambda: Sphere(10).solid(), fx.tight_arc, id="T-F10 sphere r 10 on an arc R 8"),

@@ -9,6 +9,7 @@ from build123d import Solid
 from .. import deadline
 from ..debug import Dump
 from ..geom.arrange import AreaError
+from ..geom.prepare import PrepareError
 from ..geom.split import SplitError
 from ..geom.tracer import TraceError
 from ..motion import Motion, MotionKind
@@ -85,7 +86,7 @@ def swept_volume(
         if not report.warnings and partial is None:
             raise
         raise SweepError("\n  ".join([_pierced(body, partial) + str(problem), *report.warnings])) from problem.__cause__
-    except (TraceError, SplitError, AreaError, np.linalg.LinAlgError, *OCCT_ERRORS) as problem:
+    except (PrepareError, TraceError, SplitError, AreaError, np.linalg.LinAlgError, *OCCT_ERRORS) as problem:
         message = f"no correct solid found. {type(problem).__name__}: {problem}"
         raise SweepError("\n  ".join([_pierced(body, partial) + message, *report.warnings])) from problem
 
